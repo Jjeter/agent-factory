@@ -44,3 +44,7 @@ clusters/*/db/*.db-shm
 # OS
 .DS_Store
 Thumbs.db
+
+# Claude Code: per-session worktrees and personal settings
+.claude/worktrees/
+.claude/settings.local.json

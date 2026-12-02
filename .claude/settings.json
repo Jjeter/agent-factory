@@ -1,0 +1,19 @@
+{
+  "enabledPlugins": {
+    "pyright-lsp@claude-plugins-official": true
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$(git rev-parse --show-toplevel)\" && { [ -x .venv/bin/python ] || { uv venv -q && uv pip install -q -e '.[dev]'; }; } >&2",
+            "timeout": 180,
+            "statusMessage": "Creating this checkout's .venv"
+          }
+        ]
+      }
+    ]
+  }
+}
