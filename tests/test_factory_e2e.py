@@ -8,7 +8,7 @@ import yaml
 
 @pytest.fixture
 def sample_roles():
-    models = pytest.importorskip("factory.models")
+    import factory.models as models
     return [
         models.RoleSpec(
             name="analyst",
@@ -31,8 +31,8 @@ async def test_full_artifact_created(tmp_path, sample_roles):
     Covers REQUIREMENTS §5 Factory Output Structure including the Dockerfile and
     requirements.txt required by the locked Dockerfile/Image Strategy decision.
     """
-    gen = pytest.importorskip("factory.generator")
-    models = pytest.importorskip("factory.models")
+    import factory.generator as gen
+    import factory.models as models
 
     cluster_name = "test-mtg-advisor"
     goal = "Build a MTG deckbuilding advisor"
@@ -140,8 +140,8 @@ async def test_db_seeded_correctly(tmp_path):
     Also verifies the agent_status table exists in the schema (REQUIREMENTS §5
     success criterion: 'seeded DB has correct goal and initial agent_status rows').
     """
-    db_mod = pytest.importorskip("runtime.database")
-    models_mod = pytest.importorskip("runtime.models")
+    import runtime.database as db_mod
+    import runtime.models as models_mod
 
     db_path = tmp_path / "cluster.db"
     mgr = db_mod.DatabaseManager(db_path)

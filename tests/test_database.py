@@ -1,7 +1,4 @@
-"""Tests for runtime.database — DatabaseManager connection lifecycle and CLI commands.
-
-Covers: DB-01, DB-02, DB-03, DB-04, DB-05, CLI-01, CLI-02
-"""
+"""Tests for runtime.database — DatabaseManager connection lifecycle and CLI commands."""
 from pathlib import Path
 
 import aiosqlite
@@ -29,7 +26,7 @@ async def get_tables(conn: aiosqlite.Connection) -> set[str]:
 
 
 async def test_open_write() -> None:
-    """DB-01: open_write() returns a connected aiosqlite.Connection."""
+    """open_write() returns a connected aiosqlite.Connection."""
     mgr = DatabaseManager(Path(":memory:"))
     conn = await mgr.open_write()
     try:
@@ -40,7 +37,7 @@ async def test_open_write() -> None:
 
 
 async def test_wal_mode(tmp_path: Path) -> None:
-    """DB-02: journal_mode is 'wal' after open_write() on a file-based database.
+    """journal_mode is 'wal' after open_write() on a file-based database.
 
     WAL mode requires a real file — :memory: databases silently fall back to 'memory' mode.
     """
@@ -56,7 +53,7 @@ async def test_wal_mode(tmp_path: Path) -> None:
 
 
 async def test_busy_timeout() -> None:
-    """DB-03: busy_timeout is set to 5000 ms after open_write()."""
+    """busy_timeout is set to 5000 ms after open_write()."""
     mgr = DatabaseManager(Path(":memory:"))
     conn = await mgr.open_write()
     try:
@@ -68,7 +65,7 @@ async def test_busy_timeout() -> None:
 
 
 async def test_foreign_keys() -> None:
-    """DB-04: foreign_keys enforcement is ON after open_write()."""
+    """foreign_keys enforcement is ON after open_write()."""
     mgr = DatabaseManager(Path(":memory:"))
     conn = await mgr.open_write()
     try:
@@ -80,13 +77,13 @@ async def test_foreign_keys() -> None:
 
 
 async def test_init_schema_creates_all_tables(db: aiosqlite.Connection) -> None:
-    """DB-05: init_schema() creates all 7 required tables."""
+    """init_schema() creates all 7 required tables."""
     tables = await get_tables(db)
     assert ALL_TABLES.issubset(tables), f"Tables missing after init_schema: {ALL_TABLES - tables}"
 
 
 async def test_db_up_idempotent(tmp_path: Path) -> None:
-    """CLI-01: db up is idempotent — running twice raises no error and tables persist."""
+    """db up is idempotent — running twice raises no error and tables persist."""
     db_file = tmp_path / "test.db"
     mgr = DatabaseManager(db_file)
     await mgr.up()  # first call
@@ -101,7 +98,7 @@ async def test_db_up_idempotent(tmp_path: Path) -> None:
 
 
 async def test_db_reset(tmp_path: Path) -> None:
-    """CLI-02: db reset drops and recreates all tables; inserted data is gone."""
+    """db reset drops and recreates all tables; inserted data is gone."""
     db_file = tmp_path / "test.db"
     mgr = DatabaseManager(db_file)
     await mgr.up()

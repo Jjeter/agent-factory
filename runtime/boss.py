@@ -7,8 +7,8 @@ Boss exclusive authorities:
 1. Peer review promotion: peer_review → review when all reviewers approved
 2. Rejection handling: any rejection → reset task to in-progress
 3. Goal decomposition: LLM call on goal set, creates 3-5 tasks
-4. Gap-fill + completion check: every 3 heartbeats (Wave 2)
-5. Stuck detection + escalation (Wave 2)
+4. Gap-fill + completion check: every 3 heartbeats
+5. Stuck detection + escalation
 """
 from __future__ import annotations
 
@@ -80,9 +80,6 @@ class BossAgent(BaseAgent):
     """Boss agent — coordinates cluster lifecycle.
 
     Overrides do_peer_reviews() and do_own_tasks() from BaseAgent.
-    Wave 1 implements: __init__, do_peer_reviews (promotion + rejection),
-    decompose_goal.
-    Wave 2 adds: stuck detection, gap-fill cron, goal completion check.
     """
 
     def __init__(self, config: AgentConfig, notifier: Notifier | None = None) -> None:

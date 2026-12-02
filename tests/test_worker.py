@@ -1,28 +1,24 @@
-"""WorkerAgent unit tests — Phase 4 TDD RED stubs.
-
-All 18 tests are guarded by pytest.importorskip("runtime.worker") inside the test
-body so pytest can collect this file before runtime/worker.py exists. Tests skip
-cleanly when the module is absent (the module does not exist yet in Wave 0).
+"""WorkerAgent unit tests.
 
 Groups:
-  - W-01: Structure (subclass check)
-  - W-02: Config fields (system_prompt + tool_allowlist — covered in test_config.py)
-  - W-03: Config merge (cluster.yaml base + role overlay)
-  - W-04: Schema migration (assigned_role column idempotent)
-  - W-05: Resume-first claiming
-  - W-06: Role-based claim query
-  - W-07: Atomic claim guard
-  - W-08: First execution prompt (title + description only)
-  - W-09: Re-execution prompt (includes prior doc + feedback)
-  - W-10: Full execution cycle (doc inserted, comment posted, peer_review status)
-  - W-11: Document version increments on re-submission
-  - W-12: _fetch_pending_reviews filters by reviewer and status
-  - W-13: Peer review always uses sonnet tier
-  - W-14: ReviewDecision parsed from messages.parse() via parsed_output
-  - W-15: After review: task_comment inserted + task_reviews row updated
-  - W-16: Peer review prompt excludes prior reviewer comments
-  - W-17: Review skips gracefully when task has no document
-  - W-18: No tasks available: do_own_tasks returns without error
+  - Structure (subclass check)
+  - Config fields (system_prompt + tool_allowlist — covered in test_config.py)
+  - Config merge (cluster.yaml base + role overlay)
+  - Schema migration (assigned_role column idempotent)
+  - Resume-first claiming
+  - Role-based claim query
+  - Atomic claim guard
+  - First execution prompt (title + description only)
+  - Re-execution prompt (includes prior doc + feedback)
+  - Full execution cycle (doc inserted, comment posted, peer_review status)
+  - Document version increments on re-submission
+  - _fetch_pending_reviews filters by reviewer and status
+  - Peer review always uses sonnet tier
+  - ReviewDecision parsed from messages.parse() via parsed_output
+  - After review: task_comment inserted + task_reviews row updated
+  - Peer review prompt excludes prior reviewer comments
+  - Review skips gracefully when task has no document
+  - No tasks available: do_own_tasks returns without error
 """
 import json
 import pytest
@@ -176,7 +172,7 @@ async def _insert_document(
 
 
 def _make_worker(mgr: DatabaseManager, agent_id: str = "worker-1", agent_role: str = "researcher"):
-    worker_mod = pytest.importorskip("runtime.worker")
+    import runtime.worker as worker_mod
     WorkerAgent = worker_mod.WorkerAgent
     config = AgentConfig(
         agent_id=agent_id,
@@ -188,13 +184,12 @@ def _make_worker(mgr: DatabaseManager, agent_id: str = "worker-1", agent_role: s
 
 
 # ---------------------------------------------------------------------------
-# W-01: WorkerAgent subclasses BaseAgent
+# WorkerAgent subclasses BaseAgent
 # ---------------------------------------------------------------------------
 
 
 def test_worker_agent_is_base_agent():
-    """W-01: WorkerAgent subclasses BaseAgent and exposes do_peer_reviews + do_own_tasks."""
-    pytest.importorskip("runtime.worker")
+    """WorkerAgent subclasses BaseAgent and exposes do_peer_reviews + do_own_tasks."""
     from runtime.worker import WorkerAgent
     from runtime.heartbeat import BaseAgent
 
@@ -206,13 +201,12 @@ def test_worker_agent_is_base_agent():
 
 
 # ---------------------------------------------------------------------------
-# W-02: AgentConfig has system_prompt and tool_allowlist fields
+# AgentConfig has system_prompt and tool_allowlist fields
 # ---------------------------------------------------------------------------
 
 
 def test_agent_config_has_system_prompt_and_tool_allowlist_fields():
-    """W-02: AgentConfig exposes system_prompt (str) and tool_allowlist (list[str]) fields."""
-    pytest.importorskip("runtime.worker")
+    """AgentConfig exposes system_prompt (str) and tool_allowlist (list[str]) fields."""
     config = AgentConfig(
         agent_id="researcher-1",
         agent_role="researcher",
@@ -225,13 +219,12 @@ def test_agent_config_has_system_prompt_and_tool_allowlist_fields():
 
 
 # ---------------------------------------------------------------------------
-# W-03: load_agent_config merges cluster.yaml + role YAML
+# load_agent_config merges cluster.yaml + role YAML
 # ---------------------------------------------------------------------------
 
 
 def test_load_agent_config_role_wins_on_conflict(tmp_path):
-    """W-03: Role YAML overrides cluster.yaml on conflicting fields."""
-    pytest.importorskip("runtime.worker")
+    """Role YAML overrides cluster.yaml on conflicting fields."""
     from runtime.config import load_agent_config
 
     cluster_yaml = tmp_path / "cluster.yaml"
@@ -257,14 +250,13 @@ def test_load_agent_config_role_wins_on_conflict(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-04: DatabaseManager.up() adds assigned_role column idempotently
+# DatabaseManager.up() adds assigned_role column idempotently
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_schema_up_assigned_role_idempotent(tmp_path):
-    """W-04: Calling mgr.up() twice does not raise; assigned_role column exists."""
-    pytest.importorskip("runtime.worker")
+    """Calling mgr.up() twice does not raise; assigned_role column exists."""
     mgr = await _make_db(tmp_path)
     # Second call must not raise
     await mgr.up()
@@ -280,12 +272,8 @@ async def test_schema_up_assigned_role_idempotent(tmp_path):
 
 @pytest.mark.asyncio
 async def test_schema_migration_idempotent(tmp_path):
-    """W-04: DatabaseManager.up() is idempotent; assigned_role column survives two calls.
-
-    This test does NOT require runtime.worker — it only tests runtime.database and
-    runtime.schema.sql changes from Plan 04-01.
-    """
-    db_mod = pytest.importorskip("runtime.database")
+    """DatabaseManager.up() is idempotent; assigned_role column survives two calls."""
+    import runtime.database as db_mod
     DatabaseManager = db_mod.DatabaseManager
 
     db_path = tmp_path / "migration_test.db"
@@ -311,14 +299,13 @@ async def test_schema_migration_idempotent(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-05: Resume-first: existing in-progress task claimed before todo
+# Resume-first: existing in-progress task claimed before todo
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_do_own_tasks_resumes_in_progress_task(tmp_path):
-    """W-05: do_own_tasks picks up own in-progress task before claiming from todo."""
-    pytest.importorskip("runtime.worker")
+    """do_own_tasks picks up own in-progress task before claiming from todo."""
     mgr = await _make_db(tmp_path)
     goal_id = _uuid()
     in_progress_id = _uuid()
@@ -351,14 +338,13 @@ async def test_do_own_tasks_resumes_in_progress_task(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-06: Claim query filters by assigned_role (not agent_id)
+# Claim query filters by assigned_role (not agent_id)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_claim_filters_by_assigned_role(tmp_path):
-    """W-06: Worker only claims tasks whose assigned_role matches the worker's role."""
-    pytest.importorskip("runtime.worker")
+    """Worker only claims tasks whose assigned_role matches the worker's role."""
     mgr = await _make_db(tmp_path)
     goal_id = _uuid()
     researcher_task_id = _uuid()
@@ -390,14 +376,13 @@ async def test_claim_filters_by_assigned_role(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-07: Atomic claim guard prevents double-claim
+# Atomic claim guard prevents double-claim
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_atomic_claim_guard_rowcount_zero_returns(tmp_path):
-    """W-07: If UPDATE rowcount=0 (lost race), do_own_tasks returns without error."""
-    pytest.importorskip("runtime.worker")
+    """If UPDATE rowcount=0 (lost race), do_own_tasks returns without error."""
     mgr = await _make_db(tmp_path)
     goal_id = _uuid()
     task_id = _uuid()
@@ -428,14 +413,13 @@ async def test_atomic_claim_guard_rowcount_zero_returns(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-08: First execution prompt contains only title + description
+# First execution prompt contains only title + description
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_first_execution_prompt_no_prior_doc(tmp_path):
-    """W-08: LLM prompt for first execution contains task title + description only."""
-    pytest.importorskip("runtime.worker")
+    """LLM prompt for first execution contains task title + description only."""
     mgr = await _make_db(tmp_path)
     goal_id = _uuid()
     task_id = _uuid()
@@ -468,14 +452,13 @@ async def test_first_execution_prompt_no_prior_doc(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-09: Re-execution prompt includes prior doc + feedback comments
+# Re-execution prompt includes prior doc + feedback comments
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_re_execution_prompt_includes_prior_doc_and_feedback(tmp_path):
-    """W-09: Re-execution LLM prompt includes prior document content + feedback."""
-    pytest.importorskip("runtime.worker")
+    """Re-execution LLM prompt includes prior document content + feedback."""
     mgr = await _make_db(tmp_path)
     goal_id = _uuid()
     task_id = _uuid()
@@ -520,14 +503,13 @@ async def test_re_execution_prompt_includes_prior_doc_and_feedback(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-10: Full execution cycle
+# Full execution cycle
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_full_execution_cycle(tmp_path):
-    """W-10: Document inserted, progress comment posted, task moves to peer_review."""
-    pytest.importorskip("runtime.worker")
+    """Document inserted, progress comment posted, task moves to peer_review."""
     mgr = await _make_db(tmp_path)
     goal_id = _uuid()
     task_id = _uuid()
@@ -565,14 +547,13 @@ async def test_full_execution_cycle(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-11: Document version increments on re-submission
+# Document version increments on re-submission
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_document_version_increments_on_resubmission(tmp_path):
-    """W-11: Version = MAX(prior) + 1 on each re-submission."""
-    pytest.importorskip("runtime.worker")
+    """Version = MAX(prior) + 1 on each re-submission."""
     mgr = await _make_db(tmp_path)
     goal_id = _uuid()
     task_id = _uuid()
@@ -606,14 +587,13 @@ async def test_document_version_increments_on_resubmission(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-12: _fetch_pending_reviews returns correct task_ids
+# _fetch_pending_reviews returns correct task_ids
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_fetch_pending_reviews_filters_by_reviewer_and_status(tmp_path):
-    """W-12: _fetch_pending_reviews returns tasks where this agent is pending reviewer."""
-    pytest.importorskip("runtime.worker")
+    """_fetch_pending_reviews returns tasks where this agent is pending reviewer."""
     mgr = await _make_db(tmp_path)
     goal_id = _uuid()
     task_a = _uuid()
@@ -639,14 +619,13 @@ async def test_fetch_pending_reviews_filters_by_reviewer_and_status(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-13: Peer review always uses claude-sonnet-4-6 (regardless of agent tier)
+# Peer review always uses claude-sonnet-4-6 (regardless of agent tier)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_peer_review_uses_sonnet_model(tmp_path):
-    """W-13: Review LLM call always uses claude-sonnet-4-6 regardless of agent config."""
-    pytest.importorskip("runtime.worker")
+    """Review LLM call always uses claude-sonnet-4-6 regardless of agent config."""
     from runtime.worker import ReviewDecision
 
     mgr = await _make_db(tmp_path)
@@ -679,14 +658,13 @@ async def test_peer_review_uses_sonnet_model(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-14: ReviewDecision parsed via messages.parse() parsed_output attribute
+# ReviewDecision parsed via messages.parse() parsed_output attribute
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_review_decision_via_parsed_output(tmp_path):
-    """W-14: ReviewDecision is extracted from messages.parse() result.parsed_output."""
-    pytest.importorskip("runtime.worker")
+    """ReviewDecision is extracted from messages.parse() result.parsed_output."""
     from runtime.worker import ReviewDecision
 
     mgr = await _make_db(tmp_path)
@@ -716,14 +694,13 @@ async def test_review_decision_via_parsed_output(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-15: After review: task_comment inserted + task_reviews row updated
+# After review: task_comment inserted + task_reviews row updated
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_review_posts_comment_and_updates_review_row(tmp_path):
-    """W-15: Feedback task_comment inserted AND task_reviews row updated to decision."""
-    pytest.importorskip("runtime.worker")
+    """Feedback task_comment inserted AND task_reviews row updated to decision."""
     from runtime.worker import ReviewDecision
 
     mgr = await _make_db(tmp_path)
@@ -764,14 +741,13 @@ async def test_review_posts_comment_and_updates_review_row(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-16: Peer review prompt does NOT include prior reviewer comments
+# Peer review prompt does NOT include prior reviewer comments
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_peer_review_prompt_excludes_prior_reviewer_comments(tmp_path):
-    """W-16: Review prompt contains task + doc only — no prior reviewer comments."""
-    pytest.importorskip("runtime.worker")
+    """Review prompt contains task + doc only — no prior reviewer comments."""
     from runtime.worker import ReviewDecision
 
     mgr = await _make_db(tmp_path)
@@ -825,14 +801,13 @@ async def test_peer_review_prompt_excludes_prior_reviewer_comments(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-17: Review skips gracefully when task has no document
+# Review skips gracefully when task has no document
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_review_skips_when_no_document(tmp_path):
-    """W-17: do_peer_reviews logs warning and skips tasks without a document (no crash)."""
-    pytest.importorskip("runtime.worker")
+    """do_peer_reviews logs warning and skips tasks without a document (no crash)."""
 
     mgr = await _make_db(tmp_path)
     goal_id = _uuid()
@@ -860,14 +835,13 @@ async def test_review_skips_when_no_document(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# W-18: No tasks available — do_own_tasks returns without error
+# No tasks available — do_own_tasks returns without error
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_no_tasks_available_returns_cleanly(tmp_path):
-    """W-18: do_own_tasks with empty todo queue returns without error or claims."""
-    pytest.importorskip("runtime.worker")
+    """do_own_tasks with empty todo queue returns without error or claims."""
     mgr = await _make_db(tmp_path)
     # Empty DB — no goals, no tasks
 

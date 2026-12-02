@@ -1,16 +1,10 @@
-"""TDD stub tests for Phase 2 — Notifier protocol and StdoutNotifier.
-
-Covers HB-03 (StdoutNotifier satisfies Notifier protocol, all methods async).
-
-Uses pytest.importorskip inside the test body so pytest can collect this file
-before runtime/notifier.py exists. Test skips cleanly when the module is absent.
-"""
+"""Tests for runtime.notifier — Notifier protocol and StdoutNotifier."""
 import pytest
 
 
 async def test_stdout_notifier(capsys):
-    """HB-03: StdoutNotifier satisfies Notifier protocol with async methods."""
-    notifier_mod = pytest.importorskip("runtime.notifier")
+    """StdoutNotifier satisfies Notifier protocol with async methods."""
+    import runtime.notifier as notifier_mod
     StdoutNotifier = notifier_mod.StdoutNotifier
 
     notifier = StdoutNotifier()

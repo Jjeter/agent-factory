@@ -3,19 +3,18 @@ from click.testing import CliRunner
 
 
 def test_create_returns_immediately():
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     from unittest.mock import patch
     runner = CliRunner()
-    with runner.isolated_filesystem():
-        with patch("subprocess.Popen") as mock_popen:
-            mock_popen.return_value.pid = 12345
-            result = runner.invoke(cli_mod.factory_cli, ["create", "Build a MTG advisor"])
+    with patch("subprocess.Popen") as mock_popen:
+        mock_popen.return_value.pid = 12345
+        result = runner.invoke(cli_mod.factory_cli, ["create", "Build a MTG advisor"])
     assert result.exit_code == 0, result.output
     assert "Factory job started" in result.output
 
 
 def test_status_in_progress():
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     result = runner.invoke(cli_mod.factory_cli, ["status", "test-cluster"])
     # When cluster does not exist, command still exits 0 with a "not found" message
@@ -23,21 +22,21 @@ def test_status_in_progress():
 
 
 def test_status_complete():
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     result = runner.invoke(cli_mod.factory_cli, ["status", "test-cluster"])
     assert result.exit_code == 0
 
 
 def test_list_clusters():
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     result = runner.invoke(cli_mod.factory_cli, ["list"])
     assert result.exit_code == 0
 
 
 def test_add_role(tmp_path):
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     import os
     runner = CliRunner()
     # Use an isolated clusters base so the test doesn't find any real cluster dir
@@ -51,18 +50,17 @@ def test_add_role(tmp_path):
 
 
 def test_name_flag_and_autoslug():
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     from unittest.mock import patch
     runner = CliRunner()
-    with runner.isolated_filesystem():
-        with patch("subprocess.Popen") as mock_popen:
-            mock_popen.return_value.pid = 1
-            result = runner.invoke(cli_mod.factory_cli, ["create", "Analyze PDFs"])
+    with patch("subprocess.Popen") as mock_popen:
+        mock_popen.return_value.pid = 1
+        result = runner.invoke(cli_mod.factory_cli, ["create", "Analyze PDFs"])
     assert "analyze-pdfs" in result.output
 
 
 def test_collision_policy(tmp_path):
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     import os
     from unittest.mock import patch
     runner = CliRunner()
@@ -80,19 +78,20 @@ def test_collision_policy(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Phase 6 stubs — approve subcommand
+# approve subcommand
 # ---------------------------------------------------------------------------
 
 def _make_cluster_db(tmp_path, cluster_name="test-cluster"):
     """Create a minimal cluster DB seeded with schema, return (cluster_dir, db_path)."""
     import sqlite3
-    from pathlib import Path
+
+    from tests.conftest import REPO_ROOT
 
     cluster_dir = tmp_path / "clusters" / cluster_name
     db_dir = cluster_dir / "db"
     db_dir.mkdir(parents=True)
     db_path = db_dir / "cluster.db"
-    schema = Path("runtime/schema.sql").read_text()
+    schema = (REPO_ROOT / "runtime" / "schema.sql").read_text()
     conn = sqlite3.connect(str(db_path))
     conn.executescript(schema)
     conn.commit()
@@ -144,11 +143,10 @@ def _seed_activity_log(db_path, agent_id="boss-01", action="task_claimed", n=1):
     return ids
 
 
-@pytest.mark.xfail(strict=False, reason="not yet implemented")
 def test_approve_cluster_not_found(tmp_path):
     """approve exits 0 with info message when cluster DB does not exist."""
     import os
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     env = {**os.environ, "FACTORY_CLUSTERS_BASE": str(tmp_path / "clusters")}
     result = runner.invoke(
@@ -160,11 +158,10 @@ def test_approve_cluster_not_found(tmp_path):
     assert "not found" in result.output.lower()
 
 
-@pytest.mark.xfail(strict=False, reason="not yet implemented")
 def test_approve_wrong_state(tmp_path):
     """approve exits 0 with info message when task is not in 'review' state."""
     import os
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     _, db_path = _make_cluster_db(tmp_path)
     goal_id = _seed_goal(db_path)
@@ -179,11 +176,10 @@ def test_approve_wrong_state(tmp_path):
     assert "not" in result.output.lower()
 
 
-@pytest.mark.xfail(strict=False, reason="not yet implemented")
 def test_approve_success(tmp_path):
     """approve updates task to 'approved' and prints success output."""
     import os
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     _, db_path = _make_cluster_db(tmp_path)
     goal_id = _seed_goal(db_path)
@@ -199,14 +195,13 @@ def test_approve_success(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Phase 6 stubs — logs subcommand
+# logs subcommand
 # ---------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=False, reason="not yet implemented")
 def test_logs_cluster_not_found(tmp_path):
     """logs exits 0 with info message when cluster DB does not exist."""
     import os
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     env = {**os.environ, "FACTORY_CLUSTERS_BASE": str(tmp_path / "clusters")}
     result = runner.invoke(
@@ -218,11 +213,10 @@ def test_logs_cluster_not_found(tmp_path):
     assert "not found" in result.output.lower()
 
 
-@pytest.mark.xfail(strict=False, reason="not yet implemented")
 def test_logs_table_output(tmp_path):
     """logs prints a tabulate 'simple' table with timestamp/agent_id/action/details columns."""
     import os
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     _, db_path = _make_cluster_db(tmp_path)
     _seed_activity_log(db_path, agent_id="boss-01", action="task_claimed", n=1)
@@ -237,12 +231,11 @@ def test_logs_table_output(tmp_path):
     assert "action" in result.output.lower()
 
 
-@pytest.mark.xfail(strict=False, reason="not yet implemented")
 def test_logs_json_output(tmp_path):
     """logs --json prints a valid JSON list."""
     import os
     import json
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     _, db_path = _make_cluster_db(tmp_path)
     _seed_activity_log(db_path, agent_id="boss-01", action="task_claimed", n=1)
@@ -257,11 +250,10 @@ def test_logs_json_output(tmp_path):
     assert isinstance(data, list)
 
 
-@pytest.mark.xfail(strict=False, reason="not yet implemented")
 def test_logs_tail(tmp_path):
     """logs --tail N limits output rows to N."""
     import os
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     _, db_path = _make_cluster_db(tmp_path)
     _seed_activity_log(db_path, agent_id="boss-01", action="task_claimed", n=5)
@@ -277,11 +269,10 @@ def test_logs_tail(tmp_path):
     assert len(lines) <= 3  # header + up to 2 data rows
 
 
-@pytest.mark.xfail(strict=False, reason="not yet implemented")
 def test_logs_agent_filter(tmp_path):
     """logs --agent <id> filters rows to only that agent."""
     import os
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     _, db_path = _make_cluster_db(tmp_path)
     _seed_activity_log(db_path, agent_id="boss-01", action="task_claimed", n=2)
@@ -297,13 +288,12 @@ def test_logs_agent_filter(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Phase 6 stubs — demo subcommand
+# demo subcommand
 # ---------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=False, reason="not yet implemented")
 def test_demo_exists():
     """demo subcommand is registered (--help exits 0, not exit 2 for unknown command)."""
-    cli_mod = pytest.importorskip("runtime.cli")
+    import runtime.cli as cli_mod
     runner = CliRunner()
     result = runner.invoke(cli_mod.factory_cli, ["demo", "--help"])
     assert result.exit_code == 0

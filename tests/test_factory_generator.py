@@ -2,8 +2,8 @@ import pytest
 
 
 def test_render_agent_yaml():
-    gen = pytest.importorskip("factory.generator")
-    models = pytest.importorskip("factory.models")
+    import factory.generator as gen
+    import factory.models as models
     role = models.RoleSpec(
         name="researcher",
         responsibilities=["research"],
@@ -16,8 +16,8 @@ def test_render_agent_yaml():
 
 
 def test_render_docker_compose():
-    gen = pytest.importorskip("factory.generator")
-    models = pytest.importorskip("factory.models")
+    import factory.generator as gen
+    import factory.models as models
     roles = [
         models.RoleSpec(
             name="writer",
@@ -32,8 +32,8 @@ def test_render_docker_compose():
 
 
 def test_render_cluster_yaml():
-    gen = pytest.importorskip("factory.generator")
-    models = pytest.importorskip("factory.models")
+    import factory.generator as gen
+    import factory.models as models
     result = gen.render_cluster_yaml("test-cluster", "Build a thing", [])
     import yaml
     loaded = yaml.safe_load(result)
@@ -41,13 +41,13 @@ def test_render_cluster_yaml():
 
 
 def test_launch_sh_fails_without_key():
-    gen = pytest.importorskip("factory.generator")
+    import factory.generator as gen
     script = gen.render_launch_sh("test-cluster")
     assert "ANTHROPIC_API_KEY" in script
     assert "exit 1" in script
 
 
 def test_copy_runtime(tmp_path):
-    gen = pytest.importorskip("factory.generator")
+    import factory.generator as gen
     gen.copy_runtime(tmp_path)
     assert (tmp_path / "runtime" / "__init__.py").exists()

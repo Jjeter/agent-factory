@@ -70,11 +70,11 @@ class BaseAgent:
         await self._write_state_file()
 
     async def do_peer_reviews(self) -> None:
-        """No-op stub. Phase 3/4 subclasses override this."""
+        """No-op by default; BossAgent and WorkerAgent override this."""
         pass
 
     async def do_own_tasks(self) -> None:
-        """No-op stub. Phase 3/4 subclasses override this."""
+        """No-op by default; BossAgent and WorkerAgent override this."""
         pass
 
     async def _set_db_status(self, status: AgentStatusEnum) -> None:

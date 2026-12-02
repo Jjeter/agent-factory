@@ -70,7 +70,7 @@ def factory_cli() -> None:
 
 
 # ---------------------------------------------------------------------------
-# factory_cli: create / list / status / add-role subcommands (Phase 5)
+# factory_cli: create / list / status / add-role subcommands
 # ---------------------------------------------------------------------------
 
 
@@ -294,7 +294,7 @@ async def _do_factory_add_role(cluster_name: str, role_description: str) -> None
 
 
 # ---------------------------------------------------------------------------
-# factory_cli: approve / logs subcommands (Phase 6)
+# factory_cli: approve / logs subcommands
 # ---------------------------------------------------------------------------
 
 
@@ -413,7 +413,7 @@ async def _do_factory_logs(
 
 
 # ---------------------------------------------------------------------------
-# factory_cli: demo subcommand (Phase 6)
+# factory_cli: demo subcommand
 # ---------------------------------------------------------------------------
 
 
@@ -491,7 +491,7 @@ def _poll_demo_until_approved(cluster_db_path: str, poll_interval: float = 5.0) 
 
 
 # ---------------------------------------------------------------------------
-# cluster goal subcommands (Phase 3)
+# cluster goal subcommands
 # ---------------------------------------------------------------------------
 
 
@@ -552,7 +552,7 @@ async def _do_goal_set(db_path: Path, description: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# cluster tasks subcommands (Phase 3)
+# cluster tasks subcommands
 # ---------------------------------------------------------------------------
 
 
@@ -622,7 +622,7 @@ async def _fetch_tasks_rows(db_path: Path, status: str | None) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# cluster agents subcommands (Phase 3)
+# cluster agents subcommands
 # ---------------------------------------------------------------------------
 
 
@@ -673,7 +673,7 @@ async def _fetch_agents_rows(db_path: Path) -> list[list]:
 
 
 # ---------------------------------------------------------------------------
-# cluster approve command (Phase 3)
+# cluster approve command
 # ---------------------------------------------------------------------------
 
 

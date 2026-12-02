@@ -3,8 +3,8 @@ from unittest.mock import AsyncMock, patch
 
 
 async def test_pipeline_produces_roles():
-    pipeline = pytest.importorskip("factory.pipeline")
-    models = pytest.importorskip("factory.models")
+    import factory.pipeline as pipeline
+    import factory.models as models
     mock_llm = AsyncMock()
     mock_llm.messages.parse.return_value = AsyncMock(
         parsed_output=models.RolesResult(
@@ -29,8 +29,8 @@ async def test_pipeline_produces_roles():
 
 
 async def test_fit_check_retry():
-    pipeline = pytest.importorskip("factory.pipeline")
-    models = pytest.importorskip("factory.models")
+    import factory.pipeline as pipeline
+    import factory.models as models
     mock_llm = AsyncMock()
     # First call: fit check fails; second call: passes
     mock_llm.messages.parse.side_effect = [
@@ -61,8 +61,8 @@ async def test_fit_check_retry():
 
 
 async def test_structural_roles_present():
-    pipeline = pytest.importorskip("factory.pipeline")
-    models = pytest.importorskip("factory.models")
+    import factory.pipeline as pipeline
+    import factory.models as models
     mock_llm = AsyncMock()
     mock_llm.messages.parse.return_value = AsyncMock(
         parsed_output=models.RolesResult(

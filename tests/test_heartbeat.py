@@ -1,41 +1,23 @@
-"""TDD stub tests for Phase 2 — BaseAgent heartbeat loop behaviors.
-
-Covers HB-04 through HB-13 (all heartbeat loop requirements).
-
-Uses a module-level import sentinel so pytest can collect this file before
-runtime/heartbeat.py and runtime/config.py exist. All tests skip cleanly
-when the implementation modules are absent.
-"""
+"""Tests for runtime.heartbeat — BaseAgent heartbeat loop behaviors."""
 import pytest
 
-# Module-level guard: import heartbeat components if available, else set sentinel.
-try:
-    from runtime.heartbeat import BaseAgent  # noqa: F401 — used in subclasses below
-    from runtime.config import AgentConfig  # noqa: F401 — used in all tests
-    _has_heartbeat = True
-except ImportError:
-    _has_heartbeat = False
-    BaseAgent = object  # placeholder so class bodies parse without error
-    AgentConfig = None  # placeholder
+from runtime.config import AgentConfig
+from runtime.heartbeat import BaseAgent
 
 
 # FixedTickAgent: subclass that stops after a fixed number of ticks.
-# Only defined when the real BaseAgent is available.
-if _has_heartbeat:
-    class FixedTickAgent(BaseAgent):
-        """BaseAgent subclass that self-terminates after `ticks` _tick() calls."""
+class FixedTickAgent(BaseAgent):
+    """BaseAgent subclass that self-terminates after `ticks` _tick() calls."""
 
-        def __init__(self, config, ticks: int):
-            super().__init__(config)
-            self._remaining = ticks
+    def __init__(self, config, ticks: int):
+        super().__init__(config)
+        self._remaining = ticks
 
-        async def _tick(self):
-            await super()._tick()
-            self._remaining -= 1
-            if self._remaining <= 0:
-                self._stop_event.set()
-else:
-    FixedTickAgent = None  # type: ignore[assignment,misc]
+    async def _tick(self):
+        await super()._tick()
+        self._remaining -= 1
+        if self._remaining <= 0:
+            self._stop_event.set()
 
 
 # ---------------------------------------------------------------------------
@@ -61,14 +43,11 @@ def _make_config(db_file, agent_id="agent-1", interval=0.05, stagger=0.0):
 
 
 # ---------------------------------------------------------------------------
-# HB-04: Stagger delay
+# Stagger delay
 # ---------------------------------------------------------------------------
 
 async def test_stagger_delay(tmp_path):
-    """HB-04: Agent with stagger_offset_seconds=0.1 delays at least 0.09s before first tick."""
-    if not _has_heartbeat:
-        pytest.skip("runtime.heartbeat not yet available")
-
+    """Agent with stagger_offset_seconds=0.1 delays at least 0.09s before first tick."""
     import time
 
     db_file = tmp_path / "agent.db"
@@ -93,14 +72,11 @@ async def test_stagger_delay(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# HB-05: UPSERT — one row regardless of tick count
+# UPSERT — one row regardless of tick count
 # ---------------------------------------------------------------------------
 
 async def test_status_upsert(tmp_path):
-    """HB-05: Two ticks still yield exactly one agent_status row (UPSERT semantics)."""
-    if not _has_heartbeat:
-        pytest.skip("runtime.heartbeat not yet available")
-
+    """Two ticks still yield exactly one agent_status row (UPSERT semantics)."""
     import aiosqlite
 
     db_file = tmp_path / "agent.db"
@@ -119,14 +95,11 @@ async def test_status_upsert(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# HB-06: Status transitions — working during tick, idle after
+# Status transitions — working during tick, idle after
 # ---------------------------------------------------------------------------
 
 async def test_status_transitions(tmp_path):
-    """HB-06: status='working' during tick body, status='idle' after tick completes."""
-    if not _has_heartbeat:
-        pytest.skip("runtime.heartbeat not yet available")
-
+    """status='working' during tick body, status='idle' after tick completes."""
     import aiosqlite
 
     db_file = tmp_path / "agent.db"
@@ -168,14 +141,11 @@ async def test_status_transitions(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# HB-07: State file written after tick
+# State file written after tick
 # ---------------------------------------------------------------------------
 
 async def test_state_file_written(tmp_path, monkeypatch):
-    """HB-07: runtime/state/<agent-id>.json exists with last_heartbeat and current_task_id."""
-    if not _has_heartbeat:
-        pytest.skip("runtime.heartbeat not yet available")
-
+    """runtime/state/<agent-id>.json exists with last_heartbeat and current_task_id."""
     import json
     import runtime.heartbeat as heartbeat_mod
 
@@ -199,14 +169,11 @@ async def test_state_file_written(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# HB-08: Corrupt state file — logs warning, does not raise
+# Corrupt state file — logs warning, does not raise
 # ---------------------------------------------------------------------------
 
 async def test_state_file_corrupt(tmp_path, monkeypatch, caplog):
-    """HB-08: Corrupt <agent-id>.json at startup logs a warning and starts normally."""
-    if not _has_heartbeat:
-        pytest.skip("runtime.heartbeat not yet available")
-
+    """Corrupt <agent-id>.json at startup logs a warning and starts normally."""
     import logging
     import runtime.heartbeat as heartbeat_mod
 
@@ -234,14 +201,11 @@ async def test_state_file_corrupt(tmp_path, monkeypatch, caplog):
 
 
 # ---------------------------------------------------------------------------
-# HB-09: CancelledError propagates — not swallowed
+# CancelledError propagates — not swallowed
 # ---------------------------------------------------------------------------
 
 async def test_cancelled_error_propagates(tmp_path):
-    """HB-09: Cancelling agent.start() task raises CancelledError (not suppressed)."""
-    if not _has_heartbeat:
-        pytest.skip("runtime.heartbeat not yet available")
-
+    """Cancelling agent.start() task raises CancelledError (not suppressed)."""
     import asyncio
 
     db_file = tmp_path / "agent.db"
@@ -261,14 +225,11 @@ async def test_cancelled_error_propagates(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# HB-10: Stop event terminates loop gracefully
+# Stop event terminates loop gracefully
 # ---------------------------------------------------------------------------
 
 async def test_stop_event_graceful(tmp_path):
-    """HB-10: Setting _stop_event terminates the loop within interval + small buffer."""
-    if not _has_heartbeat:
-        pytest.skip("runtime.heartbeat not yet available")
-
+    """Setting _stop_event terminates the loop within interval + small buffer."""
     import asyncio
 
     db_file = tmp_path / "agent.db"
@@ -286,14 +247,11 @@ async def test_stop_event_graceful(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# HB-11: Two concurrent agents — no DB collision
+# Two concurrent agents — no DB collision
 # ---------------------------------------------------------------------------
 
 async def test_two_agents_no_db_collision(tmp_path):
-    """HB-11: Two FixedTickAgents (3 ticks each) run concurrently without OperationalError."""
-    if not _has_heartbeat:
-        pytest.skip("runtime.heartbeat not yet available")
-
+    """Two FixedTickAgents (3 ticks each) run concurrently without OperationalError."""
     import asyncio
     import aiosqlite
 
@@ -317,14 +275,11 @@ async def test_two_agents_no_db_collision(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# HB-12: Hook order — do_peer_reviews before do_own_tasks
+# Hook order — do_peer_reviews before do_own_tasks
 # ---------------------------------------------------------------------------
 
 async def test_hook_order(tmp_path):
-    """HB-12: Within a tick, do_peer_reviews() executes before do_own_tasks()."""
-    if not _has_heartbeat:
-        pytest.skip("runtime.heartbeat not yet available")
-
+    """Within a tick, do_peer_reviews() executes before do_own_tasks()."""
     db_file = tmp_path / "agent.db"
     await _init_db(db_file)
 
@@ -348,14 +303,11 @@ async def test_hook_order(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# HB-13: Jitter clamped — sleep never called with negative value
+# Jitter clamped — sleep never called with negative value
 # ---------------------------------------------------------------------------
 
 async def test_jitter_clamped(tmp_path):
-    """HB-13: asyncio.sleep never receives a negative value even at minimum interval."""
-    if not _has_heartbeat:
-        pytest.skip("runtime.heartbeat not yet available")
-
+    """asyncio.sleep never receives a negative value even at minimum interval."""
     db_file = tmp_path / "agent.db"
     await _init_db(db_file)
 
@@ -367,12 +319,12 @@ async def test_jitter_clamped(tmp_path):
     await agent.start()
 
 
-# ── Phase 7: Crash recovery (CRASH-01, CRASH-02) ───────────────────────────
+# ── Crash recovery ───────────────────────────
 
 
 @pytest.mark.asyncio
 async def test_crash_resume_in_progress_task(tmp_path):
-    """On restart, WorkerAgent resumes the task still in-progress in the DB (CRASH-01)."""
+    """On restart, WorkerAgent resumes the task still in-progress in the DB."""
     from runtime.worker import WorkerAgent
     from runtime.database import DatabaseManager
     from runtime.models import _uuid, _now_iso
@@ -412,7 +364,7 @@ async def test_crash_resume_in_progress_task(tmp_path):
 
     await worker.do_own_tasks()
 
-    # CRASH-01: _execute_task was called with the resumed task row (id = task_id)
+    # _execute_task was called with the resumed task row (id = task_id)
     worker._execute_task.assert_called_once()
     call_args = worker._execute_task.call_args[0]
     assert call_args[0]["id"] == task_id
@@ -423,7 +375,7 @@ async def test_crash_resume_in_progress_task(tmp_path):
 
 @pytest.mark.asyncio
 async def test_crash_resume_skips_reassigned_task(tmp_path):
-    """On restart, WorkerAgent skips resume if the task was re-assigned to another agent (CRASH-02)."""
+    """On restart, WorkerAgent skips resume if the task was re-assigned to another agent."""
     from runtime.worker import WorkerAgent
     from runtime.database import DatabaseManager
     from runtime.models import _uuid, _now_iso
@@ -466,7 +418,7 @@ async def test_crash_resume_skips_reassigned_task(tmp_path):
 
     await worker.do_own_tasks()
 
-    # CRASH-02: _execute_task must NOT be called for the re-assigned task
+    # _execute_task must NOT be called for the re-assigned task
     worker._execute_task.assert_not_called()
 
     # _resumed_task_id was cleared after first tick

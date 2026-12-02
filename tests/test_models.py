@@ -1,16 +1,7 @@
-"""Tests for runtime.models — Pydantic entity models and enums.
-
-Covers: MDL-01 (Goal round-trip), MDL-02 (Task rejects invalid status),
-        MDL-03 (all 7 models construct), SM-04 (rejected not in TaskStatus values).
-
-pytest.importorskip("runtime.models") at module level: if the module does not
-exist yet, the entire file is skipped cleanly (no ImportError on collection).
-"""
+"""Tests for runtime.models — Pydantic entity models and enums."""
 import pytest
 
-pytest.importorskip("runtime.models", reason="runtime.models not yet implemented (Plan 03)")
-
-from runtime.models import (  # noqa: E402 — import after importorskip guard
+from runtime.models import (
     ActivityLog,
     AgentStatus,
     Document,
@@ -23,12 +14,12 @@ from runtime.models import (  # noqa: E402 — import after importorskip guard
 
 
 # ---------------------------------------------------------------------------
-# SM-04: rejected is not a TaskStatus value
+# rejected is not a TaskStatus value
 # ---------------------------------------------------------------------------
 
 
 def test_task_status_no_rejected_value() -> None:
-    """SM-04: 'rejected' must not appear as a TaskStatus enum value."""
+    """'rejected' must not appear as a TaskStatus enum value."""
     values = [s.value for s in TaskStatus]
     assert "rejected" not in values, (
         f"'rejected' must not be a TaskStatus value; found: {values}"
@@ -43,12 +34,12 @@ def test_task_status_has_five_values() -> None:
 
 
 # ---------------------------------------------------------------------------
-# MDL-01: Goal model round-trips id, title, description, status, created_at
+# Goal model round-trips id, title, description, status, created_at
 # ---------------------------------------------------------------------------
 
 
 def test_goal_model_roundtrip() -> None:
-    """MDL-01: Goal round-trips via model_dump / model_validate."""
+    """Goal round-trips via model_dump / model_validate."""
     goal = Goal(title="Alpha", description="First goal")
     assert goal.title == "Alpha"
     assert goal.description == "First goal"
@@ -61,12 +52,12 @@ def test_goal_model_roundtrip() -> None:
 
 
 # ---------------------------------------------------------------------------
-# MDL-02: Task rejects invalid status string
+# Task rejects invalid status string
 # ---------------------------------------------------------------------------
 
 
 def test_task_rejects_invalid_status() -> None:
-    """MDL-02: Task raises ValidationError for status='rejected' (not a valid value)."""
+    """Task raises ValidationError for status='rejected' (not a valid value)."""
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
@@ -92,12 +83,12 @@ def test_task_rejects_arbitrary_invalid_status() -> None:
 
 
 # ---------------------------------------------------------------------------
-# MDL-03: All 7 Pydantic models construct without error
+# All 7 Pydantic models construct without error
 # ---------------------------------------------------------------------------
 
 
 def test_all_models_construct() -> None:
-    """MDL-03: All 7 models instantiate with minimal required fields."""
+    """All 7 models instantiate with minimal required fields."""
     import uuid
 
     goal_id = str(uuid.uuid4())

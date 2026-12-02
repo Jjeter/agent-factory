@@ -1,4 +1,4 @@
-"""BossAgent unit tests — Phase 3 TDD.
+"""BossAgent unit tests.
 
 Groups:
   - Structure (3 tests): sync — no DB needed
@@ -732,7 +732,7 @@ async def test_re_review_upsert_on_rejection(tmp_path):
     assert row["status"] == "pending"
 
 
-# ── Coverage gap tests (Task 1: 03-04-PLAN.md) ───────────────────────────────
+# ── Coverage gap tests ───────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -953,12 +953,12 @@ async def test_evaluate_reviews_no_reviews_returns_pending(tmp_path):
     assert status == "pending"
 
 
-# ── Phase 7: AWOL detection (AWOL-01, AWOL-02) ──────────────────────────────
+# ── AWOL detection ──────────────────────────────
 
 
 @pytest.mark.asyncio
 async def test_check_awol_agents_fires_notifier(tmp_path):
-    """Boss calls notifier.notify_escalation() for an agent missing 3+ heartbeats (AWOL-01 + AWOL-02)."""
+    """Boss calls notifier.notify_escalation() for an agent missing 3+ heartbeats."""
     from runtime.notifier import StdoutNotifier
     from datetime import timedelta
 
@@ -990,12 +990,12 @@ async def test_check_awol_agents_fires_notifier(tmp_path):
 
     await boss._check_awol_agents()
 
-    # AWOL-01: notifier called with the AWOL agent_id
+    # notifier called with the AWOL agent_id
     mock_notifier.notify_escalation.assert_called_once()
     call_args = mock_notifier.notify_escalation.call_args
     assert call_args[0][0] == "awol-agent-1"
 
-    # AWOL-02: activity_log has action='agent_awol' entry
+    # activity_log has action='agent_awol' entry
     db = await mgr.open_read()
     try:
         async with db.execute(

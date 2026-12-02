@@ -58,10 +58,9 @@ class ReviewDecision(pydantic.BaseModel):
 class WorkerAgent(BaseAgent):
     """Worker agent — claims and executes role-based tasks.
 
-    Overrides do_peer_reviews() and do_own_tasks() from BaseAgent.
-    Plan 04-02 implements: __init__, do_own_tasks (resume-first claiming).
-    Plan 04-03 adds: _execute_task with conditional prompt + versioning.
-    Plan 04-04 adds: do_peer_reviews with LLM-based independent review.
+    Overrides do_peer_reviews() and do_own_tasks() from BaseAgent:
+    do_own_tasks claims (resuming first) and executes tasks with versioned output;
+    do_peer_reviews runs an LLM-based independent review.
     """
 
     def __init__(self, config: AgentConfig, notifier: Notifier | None = None) -> None:
@@ -330,7 +329,7 @@ class WorkerAgent(BaseAgent):
 
         return prior_doc, feedback
 
-    # ── Peer review helpers (implemented in Plan 04-04) ────────────────────
+    # ── Peer review helpers ────────────────────
 
     async def _fetch_pending_reviews(self) -> list[str]:
         """Return task_ids where this agent is a pending reviewer.

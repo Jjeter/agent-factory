@@ -1,4 +1,4 @@
-"""Boss CLI integration tests — Phase 3.
+"""Boss CLI integration tests.
 
 Tests for cluster goal, cluster tasks, cluster agents, and cluster approve commands.
 """

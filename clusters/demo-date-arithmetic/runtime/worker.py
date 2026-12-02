@@ -58,15 +58,15 @@ class ReviewDecision(pydantic.BaseModel):
 class WorkerAgent(BaseAgent):
     """Worker agent — claims and executes role-based tasks.
 
-    Overrides do_peer_reviews() and do_own_tasks() from BaseAgent.
-    Plan 04-02 implements: __init__, do_own_tasks (resume-first claiming).
-    Plan 04-03 adds: _execute_task with conditional prompt + versioning.
-    Plan 04-04 adds: do_peer_reviews with LLM-based independent review.
+    Overrides do_peer_reviews() and do_own_tasks() from BaseAgent:
+    do_own_tasks claims (resuming first) and executes tasks with versioned output;
+    do_peer_reviews runs an LLM-based independent review.
     """
 
     def __init__(self, config: AgentConfig, notifier: Notifier | None = None) -> None:
         super().__init__(config, notifier)
         self._llm = AsyncAnthropic()  # reads ANTHROPIC_API_KEY from env
+        self._resumed_task_id: str | None = None
 
     # ── Public overrides ───────────────────────────────────────────────────
 
@@ -77,13 +77,26 @@ class WorkerAgent(BaseAgent):
             await self._perform_review(task_id)
 
     async def do_own_tasks(self) -> None:
-        """Resume-first task claiming: check in-progress before claiming from todo."""
+        """Resume-first task claiming: crash recovery first, then in-progress, then todo."""
+        # Crash recovery: try to resume prior task if state file recorded one
+        if self._resumed_task_id is not None:
+            task = await self._fetch_task_if_still_mine(self._resumed_task_id)
+            self._resumed_task_id = None  # Clear after first tick regardless of outcome
+            if task is not None:
+                self._current_task_id = task["id"]
+                await self._execute_task(task)
+                self._current_task_id = None
+                return
+
+        # Normal claiming (resume-first via DB query, then todo claiming)
         task = await self._fetch_in_progress_task()
         if task is None:
             task = await self._try_claim_task()
         if task is None:
             return
+        self._current_task_id = task["id"]
         await self._execute_task(task)
+        self._current_task_id = None
 
     # ── Task claiming helpers ──────────────────────────────────────────────
 
@@ -95,6 +108,22 @@ class WorkerAgent(BaseAgent):
                 "SELECT id, title, description, model_tier FROM tasks "
                 "WHERE assigned_to = ? AND status = 'in-progress'",
                 (self._config.agent_id,),
+            ) as cur:
+                return await cur.fetchone()
+        finally:
+            await db.close()
+
+    async def _fetch_task_if_still_mine(self, task_id: str) -> Any:
+        """Return task row if it is still in-progress and assigned to this agent, else None.
+
+        RESEARCH.md Pitfall 5: always re-query DB — state file may be stale.
+        """
+        db = await self._db.open_read()
+        try:
+            async with db.execute(
+                "SELECT id, title, description, model_tier FROM tasks "
+                "WHERE id = ? AND assigned_to = ? AND status = 'in-progress'",
+                (task_id, self._config.agent_id),
             ) as cur:
                 return await cur.fetchone()
         finally:
@@ -192,7 +221,38 @@ class WorkerAgent(BaseAgent):
             system=self._config.system_prompt or "You are a helpful AI assistant completing assigned tasks.",
             messages=[{"role": "user", "content": prompt}],
         )
-        content = response.content[0].text
+
+        # Tool allowlist enforcement: check all content blocks for disallowed tool calls.
+        # Only blocks with type == "tool_use" (exact string match) are checked.
+        for block in response.content:
+            block_type = getattr(block, "type", None)
+            if block_type == "tool_use":
+                tool_name = getattr(block, "name", "")
+                allowlist = self._config.tool_allowlist
+                if allowlist and tool_name not in allowlist:
+                    logger.warning(
+                        "Agent %s blocked disallowed tool call '%s' (allowlist: %s)",
+                        self._config.agent_id,
+                        tool_name,
+                        allowlist,
+                    )
+                    return  # Skip execution — do NOT insert document or advance task
+
+        # Extract text content from first block that has a .text attribute.
+        # Guard: if no text-bearing block found, skip silently (e.g. tool_use-only response).
+        content: str | None = None
+        for block in response.content:
+            text = getattr(block, "text", None)
+            if isinstance(text, str):
+                content = text
+                break
+        if content is None:
+            logger.warning(
+                "Agent %s: LLM response has no text block — skipping task %s",
+                self._config.agent_id,
+                task_id,
+            )
+            return
 
         # Compute next document version
         next_version = 1 if prior_doc is None else (prior_doc["version"] + 1)
@@ -269,7 +329,7 @@ class WorkerAgent(BaseAgent):
 
         return prior_doc, feedback
 
-    # ── Peer review helpers (implemented in Plan 04-04) ────────────────────
+    # ── Peer review helpers ────────────────────
 
     async def _fetch_pending_reviews(self) -> list[str]:
         """Return task_ids where this agent is a pending reviewer.

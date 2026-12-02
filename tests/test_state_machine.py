@@ -1,19 +1,7 @@
-"""Tests for runtime.state_machine — TaskStateMachine transition table.
-
-Covers: SM-01 (valid transitions succeed), SM-02 (invalid transitions raise),
-        SM-03 (InvalidTransitionError message contains both state names).
-
-pytest.importorskip at module level: collection skips cleanly if state_machine
-module doesn't exist yet (Plans 02-04).
-"""
+"""Tests for runtime.state_machine — TaskStateMachine transition table."""
 import pytest
 
-pytest.importorskip(
-    "runtime.state_machine",
-    reason="runtime.state_machine not yet implemented (Plan 02)",
-)
-
-from runtime.state_machine import (  # noqa: E402 — import after importorskip guard
+from runtime.state_machine import (
     InvalidTransitionError,
     TaskStateMachine,
     TaskStatus,
@@ -27,13 +15,13 @@ machine = TaskStateMachine()
 # ---------------------------------------------------------------------------
 
 TRANSITION_CASES = [
-    # Valid transitions (SM-01)
+    # Valid transitions
     (TaskStatus.TODO,        TaskStatus.IN_PROGRESS, True),
     (TaskStatus.IN_PROGRESS, TaskStatus.PEER_REVIEW,  True),
     (TaskStatus.PEER_REVIEW, TaskStatus.REVIEW,        True),
     (TaskStatus.PEER_REVIEW, TaskStatus.IN_PROGRESS,   True),  # rejection path
     (TaskStatus.REVIEW,      TaskStatus.APPROVED,       True),
-    # Invalid transitions (SM-02) — regression guards
+    # Invalid transitions — regression guards
     (TaskStatus.TODO,        TaskStatus.APPROVED,        False),
     (TaskStatus.TODO,        TaskStatus.PEER_REVIEW,     False),
     (TaskStatus.APPROVED,    TaskStatus.TODO,             False),
@@ -49,7 +37,7 @@ def test_transition(
     to_state: TaskStatus,
     should_succeed: bool,
 ) -> None:
-    """SM-01 / SM-02: Valid transitions succeed; invalid transitions raise InvalidTransitionError."""
+    """Valid transitions succeed; invalid transitions raise InvalidTransitionError."""
     if should_succeed:
         result = machine.apply(from_state, to_state)
         assert result == to_state, (
@@ -61,7 +49,7 @@ def test_transition(
 
 
 def test_error_message_contains_both_states() -> None:
-    """SM-03: InvalidTransitionError message contains both from_state and to_state strings."""
+    """InvalidTransitionError message contains both from_state and to_state strings."""
     with pytest.raises(InvalidTransitionError) as exc_info:
         machine.apply(TaskStatus.APPROVED, TaskStatus.TODO)
 

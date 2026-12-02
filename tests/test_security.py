@@ -1,12 +1,9 @@
-"""Security tests for Phase 7 — SEC-01 and SEC-02.
-
-Covers SEC-01 (tool allowlist enforcement) and SEC-02 (cross-cluster DB isolation).
-"""
+"""Security tests: tool allowlist enforcement and cross-cluster DB isolation."""
 import pytest
 from pathlib import Path
 
 
-# ── SEC-01: Tool allowlist enforcement ───────────────────────────────────────
+# ── Tool allowlist enforcement ───────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -63,7 +60,7 @@ async def test_tool_allowlist_blocks_disallowed_call(tmp_path):
     assert row[0] == "in-progress", "Disallowed tool call must NOT advance task to peer_review"
 
 
-# ── SEC-02: Cross-cluster DB isolation ───────────────────────────────────────
+# ── Cross-cluster DB isolation ───────────────────────────────────────
 
 
 @pytest.mark.asyncio

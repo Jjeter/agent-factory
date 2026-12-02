@@ -4,12 +4,20 @@ from pathlib import Path
 
 import pytest
 
-# Guard against ImportError before runtime.database is implemented (Plans 02-04)
-try:
-    from runtime.database import DatabaseManager
-    _has_runtime = True
-except ImportError:
-    _has_runtime = False
+from runtime.database import DatabaseManager
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def _isolate_factory_dirs(tmp_path, monkeypatch):
+    """Point the factory home and clusters base at tmp_path for every test.
+
+    Without this, `agent-factory create` and friends write to the real
+    ~/.agent-factory and ./clusters.
+    """
+    monkeypatch.setenv("FACTORY_HOME", str(tmp_path / "factory-home"))
+    monkeypatch.setenv("FACTORY_CLUSTERS_BASE", str(tmp_path / "clusters"))
 
 
 @pytest.fixture
@@ -19,9 +27,6 @@ async def db():
     Function-scoped (default) so each test gets a fresh connection.
     Yields the open aiosqlite.Connection; closes it in finally.
     """
-    if not _has_runtime:
-        pytest.skip("runtime.database not yet available")
-
     manager = DatabaseManager(Path(":memory:"))
     conn = await manager.open_write()
     try:

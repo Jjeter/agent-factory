@@ -1,16 +1,10 @@
-"""TDD stub tests for Phase 2 — AgentConfig and load_agent_config.
-
-Covers HB-01 (interval_seconds >= 0.01 constraint) and HB-02 (YAML round-trip).
-
-All tests use pytest.importorskip inside the test body so pytest can collect this
-file before runtime/config.py exists. Tests skip cleanly when the module is absent.
-"""
+"""Tests for runtime.config — AgentConfig and load_agent_config."""
 import pytest
 
 
 def test_interval_ge_constraint():
-    """HB-01: AgentConfig rejects interval_seconds below 0.01, accepts 0.01."""
-    config_mod = pytest.importorskip("runtime.config")
+    """AgentConfig rejects interval_seconds below 0.01, accepts 0.01."""
+    import runtime.config as config_mod
     AgentConfig = config_mod.AgentConfig
     import pydantic
 
@@ -32,8 +26,8 @@ def test_interval_ge_constraint():
 
 
 def test_load_agent_config(tmp_path):
-    """HB-02: load_agent_config reads a YAML file and returns an AgentConfig."""
-    config_mod = pytest.importorskip("runtime.config")
+    """load_agent_config reads a YAML file and returns an AgentConfig."""
+    import runtime.config as config_mod
     AgentConfig = config_mod.AgentConfig
     load_agent_config = config_mod.load_agent_config
 
@@ -50,8 +44,8 @@ def test_load_agent_config(tmp_path):
 
 
 def test_agent_config_system_prompt_and_tool_allowlist():
-    """W-02: AgentConfig accepts system_prompt (str) and tool_allowlist (list[str]) fields."""
-    config_mod = pytest.importorskip("runtime.config")
+    """AgentConfig accepts system_prompt (str) and tool_allowlist (list[str]) fields."""
+    import runtime.config as config_mod
     AgentConfig = config_mod.AgentConfig
 
     cfg = AgentConfig(
@@ -65,8 +59,8 @@ def test_agent_config_system_prompt_and_tool_allowlist():
 
 
 def test_load_agent_config_merge(tmp_path):
-    """W-02 / W-03: load_agent_config merges cluster.yaml base with role YAML overlay."""
-    config_mod = pytest.importorskip("runtime.config")
+    """load_agent_config merges cluster.yaml base with role YAML overlay."""
+    import runtime.config as config_mod
     load_agent_config = config_mod.load_agent_config
 
     cluster_path = tmp_path / "cluster.yaml"

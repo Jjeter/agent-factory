@@ -10,4 +10,4 @@ system_prompt: |
   - Ensure a clear narrative arc: introduction, body, conclusion.
   - Prefer concrete, specific language over vague generalisations.
   - Proofread for grammar and consistency before finalising.
-tool_allowlist: []  # No tools in Phase 4; populated in Phase 5
+tool_allowlist: []  # Empty means no restriction; workers make no tool calls yet

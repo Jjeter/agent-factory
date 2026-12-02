@@ -27,7 +27,7 @@ class AgentConfig(BaseModel):
     state_dir: Path = Field(default=Path("runtime/state"))
     # Optional DB path for direct construction in tests/heartbeat
     db_path: Optional[str] = Field(default=None)
-    # Phase 4: WorkerAgent role-specific fields (populated from role YAML overlay)
+    # WorkerAgent role-specific fields (populated from role YAML overlay)
     system_prompt: str = Field(default="")
     tool_allowlist: list[str] = Field(default_factory=list)
 

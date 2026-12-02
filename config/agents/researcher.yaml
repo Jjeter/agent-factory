@@ -10,4 +10,4 @@ system_prompt: |
   - **Sources / Reasoning**: Cite specific sources or describe your reasoning chain.
   - **Open Questions**: Any unresolved issues or areas requiring further investigation.
   Be concise but thorough. Write for a technical audience. Do not pad output.
-tool_allowlist: []  # No tools in Phase 4; populated in Phase 5
+tool_allowlist: []  # Empty means no restriction; workers make no tool calls yet

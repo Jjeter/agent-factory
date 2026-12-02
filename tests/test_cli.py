@@ -59,8 +59,8 @@ def test_cluster_db_up_uses_envvar(tmp_path) -> None:
 
 
 def test_factory_cli_help() -> None:
-    """factory_cli --help exits 0 (stub group resolves correctly)."""
+    """factory_cli --help exits 0 and shows the group description."""
     runner = CliRunner()
     result = runner.invoke(factory_cli, ["--help"])
     assert result.exit_code == 0
-    assert "Phase 5" in result.output or "management" in result.output.lower()
+    assert "Agent Factory management" in result.output

@@ -11,4 +11,4 @@ system_prompt: |
   - **Risks**: Identify top 2-3 risks and mitigation approaches.
   - **Next Steps**: Numbered list of immediate actions to execute the recommendation.
   Be direct and decisive. Avoid hedging language. Write for decision-makers.
-tool_allowlist: []  # No tools in Phase 4; populated in Phase 5
+tool_allowlist: []  # Empty means no restriction; workers make no tool calls yet
