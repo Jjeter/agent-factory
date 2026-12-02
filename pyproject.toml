@@ -35,3 +35,9 @@ addopts = "--cov=runtime --cov=factory --cov-report=term-missing --cov-fail-unde
 
 [tool.hatch.build.targets.wheel]
 packages = ["runtime", "factory"]
+
+[tool.pyright]
+# Claude Code starts pyright-langserver without the venv active; point it there
+# so anthropic, pydantic and the other dependencies resolve.
+venvPath = "."
+venv = ".venv"
