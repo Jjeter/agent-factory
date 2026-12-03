@@ -31,14 +31,15 @@ async def _init_db(db_file):
     await mgr.up()
 
 
-def _make_config(db_file, agent_id="agent-1", interval=0.05, stagger=0.0):
-    """Return an AgentConfig pointed at a real SQLite file."""
+def _make_config(db_file, agent_id="agent-1", interval=0.05, stagger=0.0, jitter=0.0):
+    """Return an AgentConfig pointed at a real SQLite file (no jitter unless asked)."""
     return AgentConfig(
         agent_id=agent_id,
         agent_role="worker",
         db_path=str(db_file),
         interval_seconds=interval,
         stagger_offset_seconds=stagger,
+        jitter_seconds=jitter,
     )
 
 
@@ -211,13 +212,24 @@ async def test_cancelled_error_propagates(tmp_path):
     db_file = tmp_path / "agent.db"
     await _init_db(db_file)
 
-    cfg = _make_config(db_file)
-    agent = FixedTickAgent(cfg, ticks=5)
+    class FirstTickAgent(FixedTickAgent):
+        def __init__(self, config, ticks):
+            super().__init__(config, ticks)
+            self.ticked = asyncio.Event()
+
+        async def _tick(self):
+            await super()._tick()
+            self.ticked.set()
+
+    # A long interval and many ticks: after its first tick the agent sleeps, still running.
+    cfg = _make_config(db_file, interval=10.0)
+    agent = FirstTickAgent(cfg, ticks=10_000)
 
     task = asyncio.create_task(agent.start())
 
-    # Let at least one tick start, then cancel
-    await asyncio.sleep(cfg.interval_seconds + 0.02)
+    # Cancel during the sleep after the first tick, not mid-tick: cancelling inside an
+    # aiosqlite call leaves its worker thread finishing after the test's loop has closed.
+    await asyncio.wait_for(agent.ticked.wait(), timeout=5)
     task.cancel()
 
     with pytest.raises(asyncio.CancelledError):
@@ -307,16 +319,35 @@ async def test_hook_order(tmp_path):
 # ---------------------------------------------------------------------------
 
 async def test_jitter_clamped(tmp_path):
-    """asyncio.sleep never receives a negative value even at minimum interval."""
+    """Sleeps stay non-negative at minimum interval with the largest allowed jitter."""
     db_file = tmp_path / "agent.db"
     await _init_db(db_file)
 
-    # Run 5 ticks at minimum interval — if jitter is unclamped this may raise ValueError
-    cfg = _make_config(db_file, interval=0.01)
+    # Largest jitter the config allows (it must stay below the interval)
+    cfg = _make_config(db_file, interval=0.01, jitter=0.009)
     agent = FixedTickAgent(cfg, ticks=5)
 
     # Should complete without ValueError from asyncio.sleep receiving a negative float
     await agent.start()
+
+
+async def test_jitter_uses_configured_range(tmp_path, monkeypatch):
+    """The sleep jitter is drawn from ±jitter_seconds, not a hardcoded range."""
+    import random
+
+    db_file = tmp_path / "agent.db"
+    await _init_db(db_file)
+    calls = []
+
+    def fake_uniform(a, b):
+        calls.append((a, b))
+        return a  # the low end, so each sleep is interval - jitter = 0.01s
+
+    monkeypatch.setattr(random, "uniform", fake_uniform)
+    cfg = _make_config(db_file, interval=2.51, jitter=2.5)
+    await FixedTickAgent(cfg, ticks=2).start()
+
+    assert calls and all(c == (-2.5, 2.5) for c in calls), calls
 
 
 # ── Crash recovery ───────────────────────────

@@ -5,6 +5,9 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 import yaml
 
+# Jitter used when a config doesn't set one; capped at half the interval (see _check_jitter)
+DEFAULT_JITTER_SECONDS = 30.0
+
 
 class AgentConfig(BaseModel):
     """Typed configuration for a single agent, parsed from its YAML config file.
@@ -23,7 +26,9 @@ class AgentConfig(BaseModel):
     role: str = Field(default="")
     interval_seconds: float = Field(default=600.0, ge=0.01)
     stagger_offset_seconds: float = Field(default=0.0, ge=0.0)
-    jitter_seconds: float = Field(default=30.0, ge=0.0)
+    # Each sleep is interval_seconds ± jitter_seconds. Must be below interval_seconds, or sleeps
+    # clamp to 0 and the agent ticks back to back. Unset: min(30, interval_seconds / 2).
+    jitter_seconds: float = Field(default=DEFAULT_JITTER_SECONDS, ge=0.0)
     state_dir: Path = Field(default=Path("runtime/state"))
     # Optional DB path for direct construction in tests/heartbeat
     db_path: Optional[str] = Field(default=None)
@@ -45,6 +50,22 @@ class AgentConfig(BaseModel):
             resolved = agent_role or role
             data = {**data, "role": resolved, "agent_role": resolved}
         return data
+
+    @model_validator(mode="after")
+    def _check_jitter(self) -> "AgentConfig":
+        """Keep jitter below the interval so interval ± jitter never clamps to a zero sleep.
+
+        An explicit jitter_seconds >= interval_seconds is an error; an unset one defaults to
+        min(DEFAULT_JITTER_SECONDS, interval_seconds / 2).
+        """
+        if "jitter_seconds" not in self.model_fields_set:
+            self.jitter_seconds = min(DEFAULT_JITTER_SECONDS, self.interval_seconds / 2)
+        elif self.jitter_seconds >= self.interval_seconds:
+            raise ValueError(
+                f"jitter_seconds ({self.jitter_seconds}) must be less than "
+                f"interval_seconds ({self.interval_seconds})"
+            )
+        return self
 
 
 def load_agent_config(

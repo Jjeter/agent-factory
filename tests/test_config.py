@@ -82,3 +82,42 @@ def test_load_agent_config_merge(tmp_path):
     # Cluster defaults merged in
     assert cfg.db_path == "/shared/cluster.db"
     assert cfg.interval_seconds == 300.0
+
+
+# ── Jitter vs interval ───────────────────────────────────────────────
+
+import pydantic  # noqa: E402
+
+from runtime.config import AgentConfig  # noqa: E402
+
+
+def test_jitter_at_or_above_interval_rejected():
+    """An explicit jitter_seconds >= interval_seconds would clamp sleeps to 0: reject it."""
+    for jitter in (30.0, 45.0):
+        with pytest.raises(pydantic.ValidationError, match="jitter_seconds"):
+            AgentConfig(agent_id="a", role="worker", interval_seconds=30.0, jitter_seconds=jitter)
+
+
+def test_explicit_jitter_below_interval_kept():
+    cfg = AgentConfig(agent_id="a", role="worker", interval_seconds=30.0, jitter_seconds=29.9)
+    assert cfg.jitter_seconds == 29.9
+
+
+@pytest.mark.parametrize(
+    "interval, expected",
+    [(600.0, 30.0), (60.0, 30.0), (30.0, 15.0), (0.01, 0.005)],
+)
+def test_default_jitter_capped_at_half_interval(interval, expected):
+    """Unset jitter defaults to min(30, interval / 2)."""
+    cfg = AgentConfig(agent_id="a", role="worker", interval_seconds=interval)
+    assert cfg.jitter_seconds == pytest.approx(expected)
+
+
+def test_yaml_jitter_at_interval_rejected(tmp_path):
+    """The check also applies to configs loaded from YAML."""
+    from runtime.config import load_agent_config
+
+    path = tmp_path / "agent.yaml"
+    path.write_text("agent_id: a\nrole: worker\ninterval_seconds: 10\njitter_seconds: 10\n")
+    with pytest.raises(pydantic.ValidationError, match="jitter_seconds"):
+        load_agent_config(path)
