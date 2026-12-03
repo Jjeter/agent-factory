@@ -212,14 +212,24 @@ async def test_cancelled_error_propagates(tmp_path):
     db_file = tmp_path / "agent.db"
     await _init_db(db_file)
 
-    cfg = _make_config(db_file)
-    # More ticks than can finish before the cancel, so start() is still running when cancelled
-    agent = FixedTickAgent(cfg, ticks=10_000)
+    class FirstTickAgent(FixedTickAgent):
+        def __init__(self, config, ticks):
+            super().__init__(config, ticks)
+            self.ticked = asyncio.Event()
+
+        async def _tick(self):
+            await super()._tick()
+            self.ticked.set()
+
+    # A long interval and many ticks: after its first tick the agent sleeps, still running.
+    cfg = _make_config(db_file, interval=10.0)
+    agent = FirstTickAgent(cfg, ticks=10_000)
 
     task = asyncio.create_task(agent.start())
 
-    # Let at least one tick start, then cancel
-    await asyncio.sleep(cfg.interval_seconds + 0.02)
+    # Cancel during the sleep after the first tick, not mid-tick: cancelling inside an
+    # aiosqlite call leaves its worker thread finishing after the test's loop has closed.
+    await asyncio.wait_for(agent.ticked.wait(), timeout=5)
     task.cancel()
 
     with pytest.raises(asyncio.CancelledError):
@@ -309,12 +319,12 @@ async def test_hook_order(tmp_path):
 # ---------------------------------------------------------------------------
 
 async def test_jitter_clamped(tmp_path):
-    """asyncio.sleep never receives a negative value even at minimum interval."""
+    """Sleeps stay non-negative at minimum interval with the largest allowed jitter."""
     db_file = tmp_path / "agent.db"
     await _init_db(db_file)
 
-    # Jitter larger than the interval makes some interval+jitter sums negative
-    cfg = _make_config(db_file, interval=0.01, jitter=0.05)
+    # Largest jitter the config allows (it must stay below the interval)
+    cfg = _make_config(db_file, interval=0.01, jitter=0.009)
     agent = FixedTickAgent(cfg, ticks=5)
 
     # Should complete without ValueError from asyncio.sleep receiving a negative float
@@ -331,10 +341,10 @@ async def test_jitter_uses_configured_range(tmp_path, monkeypatch):
 
     def fake_uniform(a, b):
         calls.append((a, b))
-        return 0.0
+        return a  # the low end, so each sleep is interval - jitter = 0.01s
 
     monkeypatch.setattr(random, "uniform", fake_uniform)
-    cfg = _make_config(db_file, interval=0.01, jitter=2.5)
+    cfg = _make_config(db_file, interval=2.51, jitter=2.5)
     await FixedTickAgent(cfg, ticks=2).start()
 
     assert calls and all(c == (-2.5, 2.5) for c in calls), calls
