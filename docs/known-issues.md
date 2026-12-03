@@ -21,17 +21,19 @@ from a goal to a cluster directory, for four separate reasons:
    `in-progress` tasks (`runtime/boss.py:122`).
 2. **The factory workers' prompts are never used.** `FactoryResearcherAgent` and the others set a
    `SYSTEM_PROMPT` class attribute (`factory/workers.py`), but `WorkerAgent._execute_task` reads
-   `self._config.system_prompt` (`runtime/worker.py:221`), and `run_factory` leaves that empty. All
-   three workers run under the generic "You are a helpful AI assistant" prompt.
-3. **The executor can't write files.** Its tasks say to call `generator.render_*()` and write files
-   atomically, but workers make one `messages.create` call with no tools and store the text reply
-   as a document. Nothing in the `create` path calls the generator or writes into the cluster
-   directory, which `create` makes empty.
+   `self._config.system_prompt` (`runtime/worker.py`, `_execute_task`), and `run_factory` leaves
+   that empty. All three workers run under the generic "You are a helpful AI assistant" prompt.
+3. **The executor doesn't write the cluster.** Its tasks say to call `generator.render_*()` and
+   write files atomically. Workers now run `claude -p` with file tools, but only inside their
+   `workspace_dir` (default `workspace/` under the process's working directory), and nothing points
+   the executor at the cluster directory or the generator. Nothing in the `create` path writes into
+   the cluster directory, which `create` makes empty.
 4. **The security checker has nothing to do.** It claims tasks whose `assigned_role` is
    `security-checker`, and none of the seven `_FACTORY_TASKS` have that role. It idles.
 
-The handoff's step 1 (`docs/HANDOFF-2026-12-02.md`, a headless Claude Code process per worker)
-fixes the third issue and is the natural place to fix the second. The first and fourth are
+Workers now run a headless Claude Code process (the handoff's step 1), which gives the executor
+the tools the third issue needs but not the wiring. The second is a one-line fix in `run_factory`
+or the worker classes. The first and fourth are
 wiring: start a critic in `run_factory`, or drop the reviewer, and either give the security
 checker a task or stop starting it.
 
@@ -126,13 +128,22 @@ and installing `agent-cluster-factory` next to any other distribution that ships
 entry points in `pyproject.toml`, and generated clusters copy `runtime/` by path, so the generator
 needs updating too.
 
-## The tool allowlist check can never fire
+## The boss and the factory pipeline still call the API
 
-`runtime/worker.py:225-239` blocks `tool_use` blocks whose tool isn't in the role's
-`tool_allowlist`. The same call passes no `tools`, so the API never returns a `tool_use` block, and
-the generated allowlists have no effect. `tests/test_security.py` passes only because it feeds a
-mocked `tool_use` response. Fix this with the handoff's step 1, by passing `tool_allowlist` to
-`--allowedTools`.
+Workers run `claude -p` on the owner's subscription login (`runtime/claude_cli.py`), but
+`BossAgent` (`runtime/boss.py`) and `factory/pipeline.py` still call `AsyncAnthropic` and need
+`ANTHROPIC_API_KEY`. Until they move to `run_claude` too, a cluster can't run on a subscription
+alone.
+
+## Worker Bash isn't sandboxed
+
+`claude_tools` defaults to Read, Write, Edit, Glob, Grep and Bash. `--restricted` confines the file
+tools to the worker's `workspace_dir`, but not Bash, and because `--restricted` ignores user,
+project and local settings files, Claude Code's sandbox settings don't apply either. A worker's
+Bash commands run with the owner's full permissions. `--settings` still applies under
+`--restricted`, so passing sandbox settings that way may fix it; check with a probe like
+`scripts/probe-mcp-containment.sh` before relying on it. Until then, drop Bash from `claude_tools`
+for roles that don't need to run code.
 
 ## Weak test assertions
 

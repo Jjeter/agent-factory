@@ -14,7 +14,7 @@ Groups:
   - Document version increments on re-submission
   - _fetch_pending_reviews filters by reviewer and status
   - Peer review always uses sonnet tier
-  - ReviewDecision parsed from messages.parse() via parsed_output
+  - Review requests ReviewDecision's JSON schema with read-only tools
   - After review: task_comment inserted + task_reviews row updated
   - Peer review prompt excludes prior reviewer comments
   - Review skips gracefully when task has no document
@@ -25,9 +25,18 @@ import pytest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from runtime.claude_cli import ClaudeCLIError, ClaudeResult
 from runtime.config import AgentConfig
 from runtime.database import DatabaseManager
 from runtime.models import _uuid, _now_iso
+
+
+def _patch_claude(text="Output.", structured=None, side_effect=None):
+    """Patch the worker's `claude -p` call with a canned ClaudeResult."""
+    mock = AsyncMock(return_value=ClaudeResult(text=text, structured=structured))
+    if side_effect is not None:
+        mock.side_effect = side_effect
+    return patch("runtime.worker.run_claude", mock)
 
 
 # ---------------------------------------------------------------------------
@@ -179,6 +188,7 @@ def _make_worker(mgr: DatabaseManager, agent_id: str = "worker-1", agent_role: s
         agent_role=agent_role,
         interval_seconds=600.0,
         db_path=str(mgr._db_path),
+        workspace_dir=Path(mgr._db_path).parent / "workspace",
     )
     return WorkerAgent(config)
 
@@ -317,11 +327,7 @@ async def test_do_own_tasks_resumes_in_progress_task(tmp_path):
     await _insert_task_with_role(mgr, todo_id, goal_id, "todo", "researcher")
 
     worker = _make_worker(mgr)
-    mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="Research findings here.")]
-
-    with patch.object(worker._llm.messages, "create", new_callable=AsyncMock) as mock_create:
-        mock_create.return_value = mock_response
+    with _patch_claude(text="Research findings here."):
         await worker.do_own_tasks()
 
     # The in-progress task should be submitted (peer_review), not the todo task
@@ -354,11 +360,7 @@ async def test_claim_filters_by_assigned_role(tmp_path):
     await _insert_task_with_role(mgr, writer_task_id, goal_id, "todo", "writer")
 
     worker = _make_worker(mgr, agent_role="researcher")
-    mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="Research done.")]
-
-    with patch.object(worker._llm.messages, "create", new_callable=AsyncMock) as mock_create:
-        mock_create.return_value = mock_response
+    with _patch_claude(text="Research done."):
         await worker.do_own_tasks()
 
     db = await mgr.open_read()
@@ -429,21 +431,15 @@ async def test_first_execution_prompt_no_prior_doc(tmp_path):
     worker = _make_worker(mgr)
     captured_messages = []
 
-    async def capture_create(**kwargs):
-        captured_messages.append(kwargs.get("messages", []))
-        resp = MagicMock()
-        resp.content = [MagicMock(text="Initial research findings.")]
-        return resp
+    async def capture_create(prompt, **kwargs):
+        captured_messages.append(prompt)
+        return ClaudeResult(text="Initial research findings.")
 
-    with patch.object(worker._llm.messages, "create", new_callable=AsyncMock) as mock_create:
-        mock_create.side_effect = capture_create
+    with _patch_claude(side_effect=capture_create):
         await worker.do_own_tasks()
 
     assert len(captured_messages) >= 1
-    prompt_text = " ".join(
-        m.get("content", "") if isinstance(m, dict) else str(m)
-        for m in captured_messages[0]
-    )
+    prompt_text = captured_messages[0]
     # Title and description present
     assert "Role Task" in prompt_text or "Do the role thing" in prompt_text
     # No "Prior output" or "feedback" section
@@ -483,21 +479,15 @@ async def test_re_execution_prompt_includes_prior_doc_and_feedback(tmp_path):
     worker = _make_worker(mgr)
     captured_messages = []
 
-    async def capture_create(**kwargs):
-        captured_messages.append(kwargs.get("messages", []))
-        resp = MagicMock()
-        resp.content = [MagicMock(text="Revised research with citations.")]
-        return resp
+    async def capture_create(prompt, **kwargs):
+        captured_messages.append(prompt)
+        return ClaudeResult(text="Revised research with citations.")
 
-    with patch.object(worker._llm.messages, "create", new_callable=AsyncMock) as mock_create:
-        mock_create.side_effect = capture_create
+    with _patch_claude(side_effect=capture_create):
         await worker.do_own_tasks()
 
     assert len(captured_messages) >= 1
-    prompt_text = " ".join(
-        m.get("content", "") if isinstance(m, dict) else str(m)
-        for m in captured_messages[0]
-    )
+    prompt_text = captured_messages[0]
     assert "Draft research content here." in prompt_text
     assert "Needs more citations." in prompt_text
 
@@ -519,11 +509,7 @@ async def test_full_execution_cycle(tmp_path):
     await _insert_review(mgr, task_id, "strategist-1", "pending")
 
     worker = _make_worker(mgr)
-    mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="Complete research output.")]
-
-    with patch.object(worker._llm.messages, "create", new_callable=AsyncMock) as mock_create:
-        mock_create.return_value = mock_response
+    with _patch_claude(text="Complete research output."):
         await worker.do_own_tasks()
 
     db = await mgr.open_read()
@@ -565,11 +551,7 @@ async def test_document_version_increments_on_resubmission(tmp_path):
     await _insert_document(mgr, task_id, "Version 1 content.", version=1)
 
     worker = _make_worker(mgr)
-    mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="Version 2 improved content.")]
-
-    with patch.object(worker._llm.messages, "create", new_callable=AsyncMock) as mock_create:
-        mock_create.return_value = mock_response
+    with _patch_claude(text="Version 2 improved content."):
         await worker.do_own_tasks()
 
     db = await mgr.open_read()
@@ -619,13 +601,13 @@ async def test_fetch_pending_reviews_filters_by_reviewer_and_status(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Peer review always uses claude-sonnet-4-6 (regardless of agent tier)
+# Peer review always uses sonnet (regardless of agent tier)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_peer_review_uses_sonnet_model(tmp_path):
-    """Review LLM call always uses claude-sonnet-4-6 regardless of agent config."""
+    """Review `claude -p` call always uses sonnet regardless of agent config."""
     from runtime.worker import ReviewDecision
 
     mgr = await _make_db(tmp_path)
@@ -638,19 +620,15 @@ async def test_peer_review_uses_sonnet_model(tmp_path):
 
     # Worker configured as haiku tier — review must still use sonnet
     worker = _make_worker(mgr, agent_id="worker-1", agent_role="researcher")
-    mock_result = MagicMock()
-    mock_result.parsed_output = ReviewDecision(
-        decision="approve", feedback="Well researched and clearly written."
-    )
+    decision = ReviewDecision(decision="approve", feedback="Well researched and clearly written.")
 
     captured_models = []
 
-    async def capture_parse(**kwargs):
+    async def capture_review(prompt, **kwargs):
         captured_models.append(kwargs.get("model", ""))
-        return mock_result
+        return ClaudeResult(text="", structured=decision.model_dump())
 
-    with patch.object(worker._llm.messages, "parse", new_callable=AsyncMock) as mock_parse:
-        mock_parse.side_effect = capture_parse
+    with _patch_claude(side_effect=capture_review):
         await worker.do_peer_reviews()
 
     assert len(captured_models) >= 1
@@ -658,13 +636,13 @@ async def test_peer_review_uses_sonnet_model(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# ReviewDecision parsed via messages.parse() parsed_output attribute
+# Review asks for ReviewDecision's JSON schema with read-only tools
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_review_decision_via_parsed_output(tmp_path):
-    """ReviewDecision is extracted from messages.parse() result.parsed_output."""
+async def test_review_requests_schema_with_read_only_tools(tmp_path):
+    """Review run passes ReviewDecision's schema and only read-only tools, in the workspace."""
     from runtime.worker import ReviewDecision
 
     mgr = await _make_db(tmp_path)
@@ -676,21 +654,20 @@ async def test_review_decision_via_parsed_output(tmp_path):
     await _insert_document(mgr, task_id, "Solid document for review.", version=1)
 
     worker = _make_worker(mgr)
-    mock_result = MagicMock()
-    mock_result.parsed_output = ReviewDecision(
+    decision = ReviewDecision(
         decision="reject",
         feedback="Missing key citations. Required: add at least 3 primary sources.",
         required_changes="Add 3 primary source citations in the findings section.",
     )
 
-    with patch.object(worker._llm.messages, "parse", new_callable=AsyncMock) as mock_parse:
-        mock_parse.return_value = mock_result
+    with _patch_claude(structured=decision.model_dump()) as mock_claude:
         await worker.do_peer_reviews()
 
-    # Verify parse was called with output_format=ReviewDecision
-    mock_parse.assert_called_once()
-    call_kwargs = mock_parse.call_args.kwargs
-    assert call_kwargs.get("output_format") is ReviewDecision
+    mock_claude.assert_called_once()
+    call_kwargs = mock_claude.call_args.kwargs
+    assert call_kwargs["json_schema"] == ReviewDecision.model_json_schema()
+    assert set(call_kwargs["tools"]) == {"Read", "Glob", "Grep"}
+    assert call_kwargs["cwd"] == worker._config.workspace_dir
 
 
 # ---------------------------------------------------------------------------
@@ -712,14 +689,12 @@ async def test_review_posts_comment_and_updates_review_row(tmp_path):
     await _insert_document(mgr, task_id, "The document content to review.", version=1)
 
     worker = _make_worker(mgr)
-    mock_result = MagicMock()
-    mock_result.parsed_output = ReviewDecision(
+    decision = ReviewDecision(
         decision="approve",
         feedback="Clear, thorough, and well-structured. No changes needed.",
     )
 
-    with patch.object(worker._llm.messages, "parse", new_callable=AsyncMock) as mock_parse:
-        mock_parse.return_value = mock_result
+    with _patch_claude(structured=decision.model_dump()):
         await worker.do_peer_reviews()
 
     db = await mgr.open_read()
@@ -780,23 +755,16 @@ async def test_peer_review_prompt_excludes_prior_reviewer_comments(tmp_path):
     worker = _make_worker(mgr)
     captured_messages = []
 
-    async def capture_parse(**kwargs):
-        captured_messages.append(kwargs.get("messages", []))
-        mock_result = MagicMock()
-        mock_result.parsed_output = ReviewDecision(
-            decision="approve", feedback="Good work, independent evaluation."
-        )
-        return mock_result
+    async def capture_review(prompt, **kwargs):
+        captured_messages.append(prompt)
+        decision = ReviewDecision(decision="approve", feedback="Good work, independent evaluation.")
+        return ClaudeResult(text="", structured=decision.model_dump())
 
-    with patch.object(worker._llm.messages, "parse", new_callable=AsyncMock) as mock_parse:
-        mock_parse.side_effect = capture_parse
+    with _patch_claude(side_effect=capture_review):
         await worker.do_peer_reviews()
 
     assert len(captured_messages) >= 1
-    prompt_text = " ".join(
-        m.get("content", "") if isinstance(m, dict) else str(m)
-        for m in captured_messages[0]
-    )
+    prompt_text = captured_messages[0]
     assert "PRIOR REVIEWER COMMENT" not in prompt_text
 
 
@@ -856,3 +824,138 @@ async def test_no_tasks_available_returns_cleanly(tmp_path):
     finally:
         await db.close()
     assert row["cnt"] == 0
+
+
+# ---------------------------------------------------------------------------
+# `claude -p` execution arguments and failure handling
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_execution_passes_tier_tools_workspace_and_evidence_prompt(tmp_path):
+    """Execution maps model_tier to a --model alias, passes claude_tools, runs in the workspace."""
+    mgr = await _make_db(tmp_path)
+    goal_id = _uuid()
+    task_id = _uuid()
+    await _insert_goal(mgr, goal_id)
+    await _insert_task_with_role(mgr, task_id, goal_id, "todo", "researcher")
+
+    worker = _make_worker(mgr)
+    worker._config.claude_tools = ["Read", "Bash"]
+    worker._config.system_prompt = "You are the researcher."
+
+    with _patch_claude(text="Done.\n\nEvidence: not run") as mock_claude:
+        await worker.do_own_tasks()
+
+    kwargs = mock_claude.call_args.kwargs
+    assert kwargs["model"] == "haiku"
+    assert kwargs["tools"] == ["Read", "Bash"]
+    assert kwargs["cwd"] == worker._config.workspace_dir
+    assert kwargs["cwd"].is_dir()
+    assert kwargs["system_prompt"].startswith("You are the researcher.")
+    assert "Evidence" in kwargs["system_prompt"]
+
+
+@pytest.mark.asyncio
+async def test_execution_failure_leaves_task_in_progress(tmp_path):
+    """A failed `claude -p` run stores no document and leaves the task in-progress."""
+    mgr = await _make_db(tmp_path)
+    goal_id = _uuid()
+    task_id = _uuid()
+    await _insert_goal(mgr, goal_id)
+    await _insert_task_with_role(
+        mgr, task_id, goal_id, "in-progress", "researcher", assigned_to="worker-1"
+    )
+
+    worker = _make_worker(mgr)
+    with _patch_claude(side_effect=ClaudeCLIError("claude timed out after 900s")):
+        await worker.do_own_tasks()
+
+    db = await mgr.open_read()
+    try:
+        async with db.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)) as cur:
+            row = await cur.fetchone()
+        async with db.execute("SELECT COUNT(*) AS n FROM documents WHERE task_id = ?", (task_id,)) as cur:
+            docs = await cur.fetchone()
+    finally:
+        await db.close()
+    assert row["status"] == "in-progress"
+    assert docs["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_execution_empty_output_leaves_task_in_progress(tmp_path):
+    """Whitespace-only output is not stored as a document."""
+    mgr = await _make_db(tmp_path)
+    goal_id = _uuid()
+    task_id = _uuid()
+    await _insert_goal(mgr, goal_id)
+    await _insert_task_with_role(
+        mgr, task_id, goal_id, "in-progress", "researcher", assigned_to="worker-1"
+    )
+
+    worker = _make_worker(mgr)
+    with _patch_claude(text="   \n"):
+        await worker.do_own_tasks()
+
+    db = await mgr.open_read()
+    try:
+        async with db.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)) as cur:
+            row = await cur.fetchone()
+    finally:
+        await db.close()
+    assert row["status"] == "in-progress"
+
+
+async def _review_status_after(tmp_path, **claude_kwargs) -> str:
+    mgr = await _make_db(tmp_path)
+    goal_id = _uuid()
+    task_id = _uuid()
+    await _insert_goal(mgr, goal_id)
+    await _insert_task_with_role(mgr, task_id, goal_id, "peer_review", "writer")
+    await _insert_review(mgr, task_id, "worker-1", "pending")
+    await _insert_document(mgr, task_id, "Work.", version=1)
+
+    worker = _make_worker(mgr)
+    with _patch_claude(**claude_kwargs):
+        await worker.do_peer_reviews()
+
+    db = await mgr.open_read()
+    try:
+        async with db.execute(
+            "SELECT status FROM task_reviews WHERE task_id = ? AND reviewer_id = 'worker-1'",
+            (task_id,),
+        ) as cur:
+            row = await cur.fetchone()
+    finally:
+        await db.close()
+    return row["status"]
+
+
+@pytest.mark.asyncio
+async def test_review_failure_leaves_review_pending(tmp_path):
+    """A failed review run makes no decision."""
+    status = await _review_status_after(tmp_path, side_effect=ClaudeCLIError("boom"))
+    assert status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_review_invalid_output_leaves_review_pending(tmp_path):
+    """Output that doesn't match ReviewDecision makes no decision."""
+    status = await _review_status_after(tmp_path, structured={"decision": "maybe"})
+    assert status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_review_falls_back_to_json_text(tmp_path):
+    """With no structured_output, the result text is parsed as ReviewDecision JSON."""
+    text = json.dumps({"decision": "approve", "feedback": "Ran the tests. All pass."})
+    status = await _review_status_after(tmp_path, text=text)
+    assert status == "approved"
+
+
+@pytest.mark.asyncio
+async def test_review_non_json_text_leaves_review_pending(tmp_path):
+    """Prose instead of JSON makes no decision."""
+    status = await _review_status_after(tmp_path, text="Looks good to me.")
+    assert status == "pending"

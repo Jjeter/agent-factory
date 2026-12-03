@@ -34,7 +34,16 @@ class AgentConfig(BaseModel):
     db_path: Optional[str] = Field(default=None)
     # WorkerAgent role-specific fields (populated from role YAML overlay)
     system_prompt: str = Field(default="")
+    # Python package names (stdlib or PyPI) the role needs; the factory writes them into the
+    # generated requirements.txt. Not Claude Code tool names — those are in claude_tools.
     tool_allowlist: list[str] = Field(default_factory=list)
+    # Claude Code built-in tools a worker's `claude -p` process may use (--tools/--allowedTools).
+    # It must name every built-in the role needs, ToolSearch included.
+    claude_tools: list[str] = Field(
+        default_factory=lambda: ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
+    )
+    # Directory a worker's `claude -p` process runs in; its file tools are confined to it.
+    workspace_dir: Path = Field(default=Path("workspace"))
 
     @model_validator(mode="before")
     @classmethod
