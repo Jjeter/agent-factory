@@ -112,14 +112,6 @@ weak worker can loop on one task for as long as the cluster runs, with an LLM ca
 Fix: in `_reject_back_to_in_progress`, raise the tier when `escalation_count` reaches the
 threshold, and after a maximum number of rejections stop retrying and escalate to the user.
 
-## `jitter_seconds` is ignored
-
-`AgentConfig.jitter_seconds` and the generated `cluster.yaml` set the jitter, but
-`BaseAgent.start` hardcodes it (`runtime/heartbeat.py:47`: `random.uniform(-30, 30)`). With the
-production interval of 600 seconds that's harmless. With short intervals it isn't: ±30 seconds
-swamps the demo cluster's 1.25 and 2.5 second stagger offsets, and with an interval under 30 seconds
-the sleep is often clamped to 0, so the agent ticks back to back.
-
 ## `TaskStateMachine` isn't used by the agents
 
 `runtime/state_machine.py` defines the allowed transitions, and Phase 1 planned for every status

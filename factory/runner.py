@@ -41,6 +41,7 @@ async def run_factory(goal_id: str, db_path: str) -> None:
             db_path=db_path,
             state_dir=state_dir,
             interval_seconds=30.0,  # factory batch job — needs to complete quickly
+            jitter_seconds=3.0,  # small next to the 7.5s stagger spacing between agents
             stagger_offset_seconds=stagger,
         )
 
