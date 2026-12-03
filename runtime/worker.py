@@ -7,18 +7,24 @@ Worker exclusive responsibilities:
 1. Resume-first task claiming: check in-progress before claiming from todo
 2. Role-based task claiming: only claim tasks whose assigned_role matches agent_role
 3. Atomic claim guard: detect lost race via UPDATE rowcount=0
-4. Task execution: LLM call, document insertion, progress comment, peer_review transition
-5. Peer review: independent review context (no prior reviewer comments)
+4. Task execution: headless `claude -p` run in the workspace, document insertion,
+   progress comment, peer_review transition
+5. Peer review: independent review context (no prior reviewer comments), read-only
+   `claude -p` run that can check the workspace
+
+LLM calls go through runtime.claude_cli, which runs the Claude Code binary on the
+owner's subscription login with containment flags (see that module).
 """
 from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from typing import Any, Literal
 
 import pydantic
-from anthropic import AsyncAnthropic
 
+from runtime.claude_cli import ClaudeCLIError, run_claude
 from runtime.config import AgentConfig
 from runtime.heartbeat import BaseAgent
 from runtime.models import _now_iso, _uuid
@@ -26,15 +32,38 @@ from runtime.notifier import Notifier
 
 logger = logging.getLogger(__name__)
 
-# Model tier → Anthropic model ID
+# Model tier → `claude --model` alias (the CLI resolves each to the current model)
 MODEL_MAP: dict[str, str] = {
-    "haiku": "claude-haiku-4-5-20251001",
-    "sonnet": "claude-sonnet-4-6",
-    "opus": "claude-opus-4-6",
+    "haiku": "haiku",
+    "sonnet": "sonnet",
+    "opus": "opus",
 }
 
 # Peer review always uses Sonnet regardless of agent's configured tier
-_REVIEW_MODEL = "claude-sonnet-4-6"
+_REVIEW_MODEL = "sonnet"
+
+# Reviewers may inspect the workspace but not change it
+_REVIEW_TOOLS: list[str] = ["Read", "Glob", "Grep"]
+
+_DEFAULT_SYSTEM_PROMPT = "You are a helpful AI assistant completing assigned tasks."
+
+_EVIDENCE_INSTRUCTIONS = (
+    "Work in the current directory; it is this cluster's shared workspace. "
+    "If the task produces code, write it to files here and run it or its tests. "
+    "End your reply with a section headed 'Evidence' that lists the files you changed, "
+    "the commands you ran, and their output. If you ran nothing, write 'Evidence: not run' "
+    "and say why."
+)
+
+_REVIEW_SYSTEM_PROMPT = (
+    "You are a peer reviewer. Evaluate the work objectively. "
+    "Write a minimum of 2 sentences with specific observations. "
+    "The current directory is the workspace the author worked in; read the files it names "
+    "to check its claims. Judge the 'Evidence' section: if the work makes claims about code "
+    "or tests, approve only when the evidence shows they ran and passed, and say what you "
+    "checked. Only reject if there are substantive quality issues or the evidence does not "
+    "support the claims."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -48,6 +77,16 @@ class ReviewDecision(pydantic.BaseModel):
     decision: Literal["approve", "reject"]
     feedback: str
     required_changes: str | None = None
+
+
+def _structured_or_json(result: Any) -> Any:
+    """Return a run's structured output, falling back to parsing its text as JSON."""
+    if result.structured is not None:
+        return result.structured
+    try:
+        return json.loads(result.text)
+    except json.JSONDecodeError as exc:
+        raise ClaudeCLIError(f"review output is not JSON: {result.text[:200]!r}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -65,7 +104,6 @@ class WorkerAgent(BaseAgent):
 
     def __init__(self, config: AgentConfig, notifier: Notifier | None = None) -> None:
         super().__init__(config, notifier)
-        self._llm = AsyncAnthropic()  # reads ANTHROPIC_API_KEY from env
         self._resumed_task_id: str | None = None
 
     # ── Public overrides ───────────────────────────────────────────────────
@@ -188,11 +226,13 @@ class WorkerAgent(BaseAgent):
     # ── Task execution ─────────────────────────────────────────────────────
 
     async def _execute_task(self, task: Any) -> None:
-        """Execute a task: call LLM, insert document, post progress comment, submit for peer review.
+        """Execute a task: run `claude -p`, insert document, post progress comment, submit for peer review.
 
         Conditional prompt:
         - First execution (no prior document): title + description only
         - Re-execution (prior doc + feedback exists): includes prior output and feedback
+
+        If the run fails, the task stays in-progress and is retried on a later tick.
         """
         task_id = task["id"]
         now = _now_iso()
@@ -215,40 +255,31 @@ class WorkerAgent(BaseAgent):
                 f"Feedback to address:\n{feedback_text}"
             )
 
-        response = await self._llm.messages.create(
-            model=model,
-            max_tokens=4096,
-            system=self._config.system_prompt or "You are a helpful AI assistant completing assigned tasks.",
-            messages=[{"role": "user", "content": prompt}],
+        system_prompt = (
+            f"{self._config.system_prompt or _DEFAULT_SYSTEM_PROMPT}\n\n{_EVIDENCE_INSTRUCTIONS}"
         )
-
-        # Tool allowlist enforcement: check all content blocks for disallowed tool calls.
-        # Only blocks with type == "tool_use" (exact string match) are checked.
-        for block in response.content:
-            block_type = getattr(block, "type", None)
-            if block_type == "tool_use":
-                tool_name = getattr(block, "name", "")
-                allowlist = self._config.tool_allowlist
-                if allowlist and tool_name not in allowlist:
-                    logger.warning(
-                        "Agent %s blocked disallowed tool call '%s' (allowlist: %s)",
-                        self._config.agent_id,
-                        tool_name,
-                        allowlist,
-                    )
-                    return  # Skip execution — do NOT insert document or advance task
-
-        # Extract text content from first block that has a .text attribute.
-        # Guard: if no text-bearing block found, skip silently (e.g. tool_use-only response).
-        content: str | None = None
-        for block in response.content:
-            text = getattr(block, "text", None)
-            if isinstance(text, str):
-                content = text
-                break
-        if content is None:
+        workspace = self._workspace()
+        try:
+            result = await run_claude(
+                prompt,
+                model=model,
+                tools=self._config.claude_tools,
+                cwd=workspace,
+                system_prompt=system_prompt,
+            )
+        except ClaudeCLIError as exc:
             logger.warning(
-                "Agent %s: LLM response has no text block — skipping task %s",
+                "Agent %s: claude run failed for task %s, leaving it in-progress: %s",
+                self._config.agent_id,
+                task_id,
+                exc,
+            )
+            return
+
+        content = result.text
+        if not content.strip():
+            logger.warning(
+                "Agent %s: claude returned empty output — skipping task %s",
                 self._config.agent_id,
                 task_id,
             )
@@ -300,6 +331,12 @@ class WorkerAgent(BaseAgent):
             task_id,
             next_version,
         )
+
+    def _workspace(self) -> Path:
+        """Return the workspace directory, creating it if needed."""
+        workspace = Path(self._config.workspace_dir)
+        workspace.mkdir(parents=True, exist_ok=True)
+        return workspace
 
     async def _fetch_prior_context(self, task_id: str) -> tuple[Any, list[Any]]:
         """Fetch the most recent document and feedback comments for a task.
@@ -375,24 +412,28 @@ class WorkerAgent(BaseAgent):
             logger.warning("Skipping review for task %s — no document found", task_id)
             return
 
-        parsed = await self._llm.messages.parse(
-            model=_REVIEW_MODEL,
-            max_tokens=1024,
-            system=(
-                "You are a peer reviewer. Evaluate the work objectively. "
-                "Write a minimum of 2 sentences with specific observations. "
-                "Only reject if there are substantive quality issues."
-            ),
-            messages=[{
-                "role": "user",
-                "content": (
-                    f"Task: {task_row['title']}\n\nDescription: {task_row['description']}\n\n"
-                    f"--- Work to review ---\n{doc_row['content']}"
-                ),
-            }],
-            output_format=ReviewDecision,
+        prompt = (
+            f"Task: {task_row['title']}\n\nDescription: {task_row['description']}\n\n"
+            f"--- Work to review ---\n{doc_row['content']}"
         )
-        decision = parsed.parsed_output
+        try:
+            result = await run_claude(
+                prompt,
+                model=_REVIEW_MODEL,
+                tools=_REVIEW_TOOLS,
+                cwd=self._workspace(),
+                system_prompt=_REVIEW_SYSTEM_PROMPT,
+                json_schema=ReviewDecision.model_json_schema(),
+            )
+            decision = ReviewDecision.model_validate(_structured_or_json(result))
+        except (ClaudeCLIError, pydantic.ValidationError) as exc:
+            logger.warning(
+                "Agent %s: review of task %s failed, leaving it pending: %s",
+                self._config.agent_id,
+                task_id,
+                exc,
+            )
+            return
 
         feedback_content = decision.feedback
         if decision.decision == "reject" and decision.required_changes:

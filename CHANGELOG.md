@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Changed
+
+- **Workers run headless Claude Code.** `WorkerAgent` runs each task and each peer review as a
+  `claude -p` process (`runtime/claude_cli.py`) on the owner's subscription login, instead of one
+  text-only API call. Every run gets `--restricted`, `--strict-mcp-config` with an empty MCP
+  config, and `--tools`/`--allowedTools` from the new `claude_tools` config field, and runs in the
+  new `workspace_dir`. `ANTHROPIC_API_KEY` is removed from the child's environment. Workers must
+  end their output with an Evidence section, and reviewers (read-only tools, JSON-schema output)
+  judge it. `model_tier` maps to the `haiku`/`sonnet`/`opus` aliases.
+
+### Removed
+
+- The `tool_use` allowlist check in `WorkerAgent._execute_task`, which could never fire.
+  `tool_allowlist` keeps its actual meaning: Python packages for the generated `requirements.txt`.
+
 ## [0.1.0] - 2026-03-10
 
 ### Added

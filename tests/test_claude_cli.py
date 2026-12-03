@@ -1,0 +1,176 @@
+"""Tests for runtime.claude_cli: the headless `claude -p` wrapper.
+
+The run_claude tests use a fake `claude` script, so the real subprocess path
+(argv, stdin, cwd, environment, exit codes, timeout) is exercised without
+signing in.
+"""
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from runtime.claude_cli import (
+    ClaudeCLIError,
+    build_command,
+    parse_result,
+    run_claude,
+)
+
+
+# ── build_command ────────────────────────────────────────────────────────────
+
+
+def _flag_value(cmd: list[str], flag: str) -> str:
+    return cmd[cmd.index(flag) + 1]
+
+
+def test_build_command_applies_containment_flags(tmp_path):
+    mcp = tmp_path / "mcp.json"
+    cmd = build_command(model="haiku", tools=["Read", "Bash"], mcp_config_path=mcp)
+    assert cmd[:2] == ["claude", "-p"]
+    assert "--restricted" in cmd
+    assert "--strict-mcp-config" in cmd
+    assert "--no-session-persistence" in cmd
+    assert _flag_value(cmd, "--mcp-config") == str(mcp)
+    assert _flag_value(cmd, "--tools") == "Read,Bash"
+    assert _flag_value(cmd, "--allowedTools") == "Read,Bash"
+    assert _flag_value(cmd, "--model") == "haiku"
+    assert _flag_value(cmd, "--output-format") == "json"
+
+
+def test_build_command_no_tools_passes_empty_tools_and_no_allowlist(tmp_path):
+    cmd = build_command(model="sonnet", tools=[], mcp_config_path=tmp_path / "m.json")
+    assert _flag_value(cmd, "--tools") == ""
+    assert "--allowedTools" not in cmd
+
+
+def test_build_command_optional_system_prompt_and_schema(tmp_path):
+    schema = {"type": "object"}
+    cmd = build_command(
+        model="sonnet",
+        tools=["Read"],
+        mcp_config_path=tmp_path / "m.json",
+        system_prompt="Be terse.",
+        json_schema=schema,
+    )
+    assert _flag_value(cmd, "--append-system-prompt") == "Be terse."
+    assert json.loads(_flag_value(cmd, "--json-schema")) == schema
+    plain = build_command(model="sonnet", tools=["Read"], mcp_config_path=tmp_path / "m.json")
+    assert "--append-system-prompt" not in plain
+    assert "--json-schema" not in plain
+
+
+# ── parse_result ─────────────────────────────────────────────────────────────
+
+
+def test_parse_result_text_and_structured():
+    out = json.dumps({"result": "hi", "is_error": False, "structured_output": {"a": 1}})
+    res = parse_result(out.encode())
+    assert res.text == "hi"
+    assert res.structured == {"a": 1}
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        b"not json",
+        b"[1, 2]",
+        json.dumps({"result": "Not logged in", "is_error": True}).encode(),
+        json.dumps({"is_error": False}).encode(),
+    ],
+)
+def test_parse_result_rejects_bad_output(stdout):
+    with pytest.raises(ClaudeCLIError):
+        parse_result(stdout)
+
+
+# ── run_claude with a fake binary ────────────────────────────────────────────
+
+_FAKE = """#!{python}
+import json, os, sys, time
+mode = os.environ.get("FAKE_MODE", "ok")
+record = {{
+    "argv": sys.argv[1:],
+    "stdin": sys.stdin.read(),
+    "cwd": os.getcwd(),
+    "has_api_key": "ANTHROPIC_API_KEY" in os.environ,
+    "mcp": open(sys.argv[sys.argv.index("--mcp-config") + 1]).read(),
+}}
+open(os.environ["FAKE_RECORD"], "w").write(json.dumps(record))
+if mode == "sleep":
+    time.sleep(30)
+if mode == "error":
+    print(json.dumps({{"result": "Not logged in", "is_error": True}}))
+    sys.exit(1)
+if mode == "crash":
+    sys.stderr.write("segfault-ish")
+    sys.exit(2)
+print(json.dumps({{"result": "done", "is_error": False, "structured_output": {{"ok": True}}}}))
+"""
+
+
+@pytest.fixture
+def fake_claude(tmp_path, monkeypatch):
+    script = tmp_path / "bin" / "claude"
+    script.parent.mkdir()
+    script.write_text(_FAKE.format(python=sys.executable))
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    record = tmp_path / "record.json"
+    monkeypatch.setenv("FAKE_RECORD", str(record))
+    monkeypatch.setenv("AGENT_FACTORY_CLAUDE_BIN", str(script))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-should-not-leak")
+    return record
+
+
+@pytest.mark.asyncio
+async def test_run_claude_passes_prompt_on_stdin_in_cwd(fake_claude, tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    res = await run_claude("Do the task", model="haiku", tools=["Read"], cwd=work)
+    assert res.text == "done"
+    assert res.structured == {"ok": True}
+
+    rec = json.loads(fake_claude.read_text())
+    assert rec["stdin"] == "Do the task"
+    assert Path(rec["cwd"]) == work
+    assert json.loads(rec["mcp"]) == {"mcpServers": {}}
+    assert "Do the task" not in rec["argv"]
+
+
+@pytest.mark.asyncio
+async def test_run_claude_strips_api_key(fake_claude, tmp_path):
+    await run_claude("x", model="haiku", tools=[], cwd=tmp_path)
+    assert json.loads(fake_claude.read_text())["has_api_key"] is False
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-should-not-leak"  # parent env untouched
+
+
+@pytest.mark.asyncio
+async def test_run_claude_error_result_raises_with_message(fake_claude, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "error")
+    with pytest.raises(ClaudeCLIError, match="Not logged in"):
+        await run_claude("x", model="haiku", tools=[], cwd=tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_run_claude_nonzero_exit_raises(fake_claude, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "crash")
+    with pytest.raises(ClaudeCLIError, match="exited 2"):
+        await run_claude("x", model="haiku", tools=[], cwd=tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_run_claude_timeout_kills_process(fake_claude, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "sleep")
+    with pytest.raises(ClaudeCLIError, match="timed out"):
+        await run_claude("x", model="haiku", tools=[], cwd=tmp_path, timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_run_claude_missing_binary_raises(tmp_path):
+    with pytest.raises(ClaudeCLIError, match="not found"):
+        await run_claude(
+            "x", model="haiku", tools=[], cwd=tmp_path, claude_bin=str(tmp_path / "nope")
+        )

@@ -17,8 +17,9 @@ to an approved task:
 - Generated clusters, including the committed `clusters/demo-date-arithmetic/`, start containers
   that exit immediately.
 
-The workers also have no tools yet: each task is a single text-only LLM call, so a coding worker
-can't run the code it writes. `docs/known-issues.md` has the details and line references, and
+Workers now run each task and review as a headless Claude Code process (`claude -p`) with file
+tools and Bash in a workspace directory, but the boss and the factory pipeline still make plain API
+calls. `docs/known-issues.md` has the details and line references, and
 `docs/HANDOFF-2026-12-02.md` has the plan for picking the project back up.
 
 ## Development
