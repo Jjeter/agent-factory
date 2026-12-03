@@ -2,26 +2,50 @@
 
 ## What it is
 
-Agent Factory is a Python system that accepts a natural-language goal and generates a self-contained AI agent cluster. Each cluster has its own boss, worker agents, peer review pipeline, and Docker Compose environment. The factory itself runs as an agentic cluster that decomposes your goal into agent roles and outputs a ready-to-launch project directory.
+Agent Factory is a Python system meant to take a natural-language goal and generate a
+self-contained AI agent cluster for it. Each cluster gets its own boss, worker agents, peer review
+pipeline, SQLite database and Docker Compose environment. The factory is itself built as an agent
+cluster that decomposes the goal into agent roles and writes out a project directory.
 
-## Quick Start
+## Status
+
+**v0.1.0 doesn't work end to end.** The parts are built and unit-tested, but no command takes a goal
+to an approved task:
+
+- `agent-factory create` starts the factory cluster, which stalls on its first task.
+- `agent-factory demo` waits forever for a task that nothing creates.
+- Generated clusters, including the committed `clusters/demo-date-arithmetic/`, start containers
+  that exit immediately.
+
+The workers also have no tools yet: each task is a single text-only LLM call, so a coding worker
+can't run the code it writes. `docs/known-issues.md` has the details and line references, and
+`docs/HANDOFF-2026-12-02.md` has the plan for picking the project back up.
+
+## Development
+
+Requires Python 3.12+.
 
 ```bash
-pip install -e .
-export ANTHROPIC_API_KEY=sk-...
-
-# Run the live demo (real LLM calls — takes a few minutes)
-agent-factory demo
-
-# Once a task reaches 'review', approve it
-agent-factory approve demo-date-arithmetic <task-id>
-
-# Check what was built
-sqlite3 clusters/demo-date-arithmetic/db/cluster.db \
-  "SELECT title, status FROM tasks WHERE status='approved'"
+pip install -e '.[dev]'
+pytest
 ```
 
-## How it works
+The tests mock all LLM calls and need no API key. The agents themselves call the Anthropic API
+directly and read `ANTHROPIC_API_KEY` from the environment.
+
+The pieces that do work on their own:
+
+- `cluster db up` / `cluster db reset` create or reset a cluster database.
+- `cluster goal set`, `cluster tasks list`, `cluster agents status` and `cluster approve` operate
+  on a cluster database (`--db-path` or `CLUSTER_DB_PATH`). `goal set` calls the boss to
+  decompose the goal, so it needs an API key.
+- `agent-factory list` and `status` show factory jobs from `~/.agent-factory/factory.db` (or
+  `FACTORY_HOME`). `agent-factory approve` and `logs` read cluster databases under `./clusters/`
+  (or `FACTORY_CLUSTERS_BASE`).
+
+## How it's designed
+
+This is the intended flow. The Status section above says which steps don't run yet.
 
 ```
 you
@@ -57,16 +81,7 @@ Running Cluster  ─────────────────────
 agent-factory approve <cluster> <task-id>  ← user sign-off
 ```
 
-### Demo walkthrough
-
-Run `agent-factory demo` to see the system in action. The demo creates a `demo-date-arithmetic` cluster with a pre-seeded goal — implementing a date arithmetic module — and starts the boss and coder agents against it.
-
-What you will see:
-- A live status line that updates in place, showing `todo / in-progress / peer_review / review / approved` task counts as they change
-- The boss agent decomposing the goal into concrete coding tasks and assigning them to the coder
-- The coder agent executing each task and submitting output for peer review
-- The boss promoting approved tasks through the review pipeline
-
-Once a task reaches `review` status, use `agent-factory approve demo-date-arithmetic <task-id>` to give final sign-off. The demo exits automatically when the first task is approved.
-
-Run `agent-factory approve --help`, `agent-factory logs --help`, and `agent-factory demo --help` for the full subcommand reference.
+Every task moves through `todo → in-progress → peer_review → review → approved`. Workers claim
+tasks by role and submit their output as a document. Reviewers approve or reject it, and any
+rejection sends the task back to `in-progress`. Only the boss can promote a task to `review`, and
+only you can approve it. The design decisions behind v0.1.0 are archived in `docs/planning/`.
