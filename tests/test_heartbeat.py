@@ -31,14 +31,15 @@ async def _init_db(db_file):
     await mgr.up()
 
 
-def _make_config(db_file, agent_id="agent-1", interval=0.05, stagger=0.0):
-    """Return an AgentConfig pointed at a real SQLite file."""
+def _make_config(db_file, agent_id="agent-1", interval=0.05, stagger=0.0, jitter=0.0):
+    """Return an AgentConfig pointed at a real SQLite file (no jitter unless asked)."""
     return AgentConfig(
         agent_id=agent_id,
         agent_role="worker",
         db_path=str(db_file),
         interval_seconds=interval,
         stagger_offset_seconds=stagger,
+        jitter_seconds=jitter,
     )
 
 
@@ -212,7 +213,8 @@ async def test_cancelled_error_propagates(tmp_path):
     await _init_db(db_file)
 
     cfg = _make_config(db_file)
-    agent = FixedTickAgent(cfg, ticks=5)
+    # More ticks than can finish before the cancel, so start() is still running when cancelled
+    agent = FixedTickAgent(cfg, ticks=10_000)
 
     task = asyncio.create_task(agent.start())
 
@@ -311,12 +313,31 @@ async def test_jitter_clamped(tmp_path):
     db_file = tmp_path / "agent.db"
     await _init_db(db_file)
 
-    # Run 5 ticks at minimum interval — if jitter is unclamped this may raise ValueError
-    cfg = _make_config(db_file, interval=0.01)
+    # Jitter larger than the interval makes some interval+jitter sums negative
+    cfg = _make_config(db_file, interval=0.01, jitter=0.05)
     agent = FixedTickAgent(cfg, ticks=5)
 
     # Should complete without ValueError from asyncio.sleep receiving a negative float
     await agent.start()
+
+
+async def test_jitter_uses_configured_range(tmp_path, monkeypatch):
+    """The sleep jitter is drawn from ±jitter_seconds, not a hardcoded range."""
+    import random
+
+    db_file = tmp_path / "agent.db"
+    await _init_db(db_file)
+    calls = []
+
+    def fake_uniform(a, b):
+        calls.append((a, b))
+        return 0.0
+
+    monkeypatch.setattr(random, "uniform", fake_uniform)
+    cfg = _make_config(db_file, interval=0.01, jitter=2.5)
+    await FixedTickAgent(cfg, ticks=2).start()
+
+    assert calls and all(c == (-2.5, 2.5) for c in calls), calls
 
 
 # ── Crash recovery ───────────────────────────

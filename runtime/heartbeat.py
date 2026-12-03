@@ -44,7 +44,8 @@ class BaseAgent:
         try:
             while not self._stop_event.is_set():
                 await self._tick()
-                jitter = random.uniform(-30, 30)
+                jitter_max = self._config.jitter_seconds
+                jitter = random.uniform(-jitter_max, jitter_max)
                 sleep_secs = max(0.0, self._config.interval_seconds + jitter)
                 try:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_secs)
