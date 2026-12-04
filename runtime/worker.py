@@ -24,7 +24,7 @@ from typing import Any, Literal
 
 import pydantic
 
-from runtime.claude_cli import ClaudeCLIError, run_claude
+from runtime.claude_cli import ClaudeCLIError, run_claude, structured_data
 from runtime.config import AgentConfig
 from runtime.heartbeat import BaseAgent
 from runtime.models import _now_iso, _uuid
@@ -77,16 +77,6 @@ class ReviewDecision(pydantic.BaseModel):
     decision: Literal["approve", "reject"]
     feedback: str
     required_changes: str | None = None
-
-
-def _structured_or_json(result: Any) -> Any:
-    """Return a run's structured output, falling back to parsing its text as JSON."""
-    if result.structured is not None:
-        return result.structured
-    try:
-        return json.loads(result.text)
-    except json.JSONDecodeError as exc:
-        raise ClaudeCLIError(f"review output is not JSON: {result.text[:200]!r}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -425,7 +415,7 @@ class WorkerAgent(BaseAgent):
                 system_prompt=_REVIEW_SYSTEM_PROMPT,
                 json_schema=ReviewDecision.model_json_schema(),
             )
-            decision = ReviewDecision.model_validate(_structured_or_json(result))
+            decision = ReviewDecision.model_validate(structured_data(result))
         except (ClaudeCLIError, pydantic.ValidationError) as exc:
             logger.warning(
                 "Agent %s: review of task %s failed, leaving it pending: %s",

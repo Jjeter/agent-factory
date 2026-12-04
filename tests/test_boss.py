@@ -121,13 +121,21 @@ def test_boss_agent_is_base_agent():
     assert isinstance(boss, BaseAgent)
 
 
-def test_boss_agent_has_llm_client():
-    from runtime.boss import BossAgent
-    from anthropic import AsyncAnthropic
+async def test_boss_llm_calls_use_claude_cli_with_schema():
+    """Decomposition runs `claude -p` on sonnet with the DecompositionResult schema."""
+    from runtime.boss import BossAgent, DecompositionResult
 
     config = AgentConfig(agent_id="boss-1", agent_role="boss", interval_seconds=600.0)
     boss = BossAgent(config)
-    assert isinstance(boss._llm, AsyncAnthropic)
+    with patch(
+        "runtime.boss.run_claude_structured",
+        new=AsyncMock(return_value=DecompositionResult(tasks=[])),
+    ) as mock_run:
+        assert await boss._decompose_goal("Ship it") == []
+    args, kwargs = mock_run.call_args
+    assert "Ship it" in args[0]
+    assert args[1] is DecompositionResult
+    assert kwargs["model"] == "sonnet"
 
 
 def test_boss_agent_has_heartbeat_counter():
@@ -304,7 +312,7 @@ async def test_decompose_goal_creates_tasks(tmp_path):
     )
 
     boss = _make_boss(mgr)
-    with patch.object(boss._llm.messages, "parse", new=AsyncMock(return_value=mock_result)):
+    with patch("runtime.boss.run_claude_structured", new=AsyncMock(return_value=mock_result.parsed_output)):
         await boss.decompose_goal(goal_id, "Build a date arithmetic library")
 
     db = await mgr.open_read()
@@ -352,7 +360,7 @@ async def test_decompose_goal_assigns_reviewer_roles(tmp_path):
     )
 
     boss = _make_boss(mgr)
-    with patch.object(boss._llm.messages, "parse", new=AsyncMock(return_value=mock_result)):
+    with patch("runtime.boss.run_claude_structured", new=AsyncMock(return_value=mock_result.parsed_output)):
         await boss.decompose_goal(goal_id, "Some goal")
 
     db = await mgr.open_read()
@@ -403,7 +411,7 @@ async def test_decompose_goal_creates_task_review_rows(tmp_path):
     )
 
     boss = _make_boss(mgr)
-    with patch.object(boss._llm.messages, "parse", new=AsyncMock(return_value=mock_result)):
+    with patch("runtime.boss.run_claude_structured", new=AsyncMock(return_value=mock_result.parsed_output)):
         await boss.decompose_goal(goal_id, "Some goal")
 
     db = await mgr.open_read()
@@ -474,7 +482,7 @@ async def test_goal_completion_marks_goal_done(tmp_path):
     mock_result.parsed_output = GoalCompletionResult(is_complete=True, reason="All tasks done")
 
     boss = _make_boss(mgr)
-    with patch.object(boss._llm.messages, "parse", new=AsyncMock(return_value=mock_result)):
+    with patch("runtime.boss.run_claude_structured", new=AsyncMock(return_value=mock_result.parsed_output)):
         await boss._gap_fill_and_completion_check()
 
     db = await mgr.open_read()
@@ -625,7 +633,7 @@ async def test_second_intervention_posts_comment(tmp_path):
     mock_result.parsed_output = UnblockingHint(hint="Try breaking the task into smaller steps")
 
     boss = _make_boss(mgr)
-    with patch.object(boss._llm.messages, "parse", new=AsyncMock(return_value=mock_result)):
+    with patch("runtime.boss.run_claude_structured", new=AsyncMock(return_value=mock_result.parsed_output)):
         await boss.do_own_tasks()
 
     db = await mgr.open_read()
@@ -861,7 +869,7 @@ async def test_gap_fill_skips_when_active_tasks_exist(tmp_path):
 
     boss = _make_boss(mgr)
     with patch.object(boss, "decompose_goal", new_callable=AsyncMock) as mock_decompose:
-        with patch.object(boss._llm.messages, "parse", new=AsyncMock(return_value=mock_result)):
+        with patch("runtime.boss.run_claude_structured", new=AsyncMock(return_value=mock_result.parsed_output)):
             # Need approved tasks for LLM to be called; add one approved task too
             approved_id = _uuid()
             db = await mgr.open_write()
@@ -894,7 +902,7 @@ async def test_check_goal_completion_exception_returns_false(tmp_path):
     """_check_goal_completion returns False (fail-safe) when LLM raises."""
     mgr = await _make_db(tmp_path)
     boss = _make_boss(mgr)
-    with patch.object(boss._llm.messages, "parse", side_effect=RuntimeError("LLM down")):
+    with patch("runtime.boss.run_claude_structured", new=AsyncMock(side_effect=RuntimeError("LLM down"))):
         result = await boss._check_goal_completion("Some goal", ["Task A done", "Task B done"])
     assert result is False
 
@@ -909,7 +917,7 @@ async def test_post_unblocking_hint_exception_uses_fallback(tmp_path):
     await _insert_task(mgr, task_id, goal_id, "in-progress")
 
     boss = _make_boss(mgr)
-    with patch.object(boss._llm.messages, "parse", side_effect=RuntimeError("LLM error")):
+    with patch("runtime.boss.run_claude_structured", new=AsyncMock(side_effect=RuntimeError("LLM error"))):
         # Should NOT raise — fallback hint is used instead
         await boss._post_unblocking_hint(task_id, "Test Task", "Test description")
 
@@ -934,7 +942,7 @@ async def test_decompose_goal_llm_exception_raises(tmp_path):
     await _insert_goal(mgr, goal_id)
 
     boss = _make_boss(mgr)
-    with patch.object(boss._llm.messages, "parse", side_effect=RuntimeError("API down")):
+    with patch("runtime.boss.run_claude_structured", new=AsyncMock(side_effect=RuntimeError("API down"))):
         with pytest.raises(RuntimeError, match="API down"):
             await boss.decompose_goal(goal_id, "Test goal description")
 

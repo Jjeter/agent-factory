@@ -249,12 +249,9 @@ async def _do_factory_add_role(cluster_name: str, role_description: str) -> None
         click.echo(f"Cluster '{cluster_name}' not found at {cluster_dir}.")
         return
 
-    from anthropic import AsyncAnthropic
     from factory.pipeline import _enrich_one_role
     from factory.models import RoleSpec
     from factory.generator import render_agent_yaml, render_docker_compose
-
-    llm = AsyncAnthropic()
 
     role_slug = _slugify(role_description)
     base_role = RoleSpec(
@@ -263,7 +260,7 @@ async def _do_factory_add_role(cluster_name: str, role_description: str) -> None
         personality_system_prompt=f"You are the {role_slug} agent. {role_description}",
         tool_allowlist=[],
     )
-    enriched_role = await _enrich_one_role(base_role, llm)
+    enriched_role = await _enrich_one_role(base_role)
 
     agents_dir = cluster_dir / "agents"
     agents_dir.mkdir(exist_ok=True)

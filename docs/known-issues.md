@@ -128,12 +128,14 @@ and installing `agent-cluster-factory` next to any other distribution that ships
 entry points in `pyproject.toml`, and generated clusters copy `runtime/` by path, so the generator
 needs updating too.
 
-## The boss and the factory pipeline still call the API
+## Generated clusters still assume Docker and an API key
 
-Workers run `claude -p` on the owner's subscription login (`runtime/claude_cli.py`), but
-`BossAgent` (`runtime/boss.py`) and `factory/pipeline.py` still call `AsyncAnthropic` and need
-`ANTHROPIC_API_KEY`. Until they move to `run_claude` too, a cluster can't run on a subscription
-alone.
+Agents now run the host's `claude` CLI on the owner's login (`runtime/claude_cli.py`), but
+`factory/generator.py` still writes clusters for Docker: containers that would run the agents,
+a `requirements.txt` with `anthropic`, and a `launch.sh` that refuses to start without
+`ANTHROPIC_API_KEY`. Containers have no `claude` binary or login, and mounting Claude
+credentials into them is ruled out (`docs/HANDOFF-2026-12-02.md`). Agents should run on the
+host; the generator, `launch.sh` and the demo cluster need reworking to match.
 
 ## Workers have no network, and roles can't change that
 

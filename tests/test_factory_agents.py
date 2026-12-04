@@ -42,11 +42,11 @@ async def test_factory_boss_emits_fixed_task_set(tmp_path):
     boss = FactoryBossAgent(
         AgentConfig(agent_id="factory-boss-01", agent_role="boss", db_path=str(mgr._db_path))
     )
-    boss._llm = AsyncMock()  # any LLM use would show up as a call on this mock
+    # any LLM use would show up as a call on this mock
+    with patch("runtime.boss.run_claude_structured", new=AsyncMock()) as mock_run:
+        await boss.decompose_goal("goal-1", "Summarize PDFs")
 
-    await boss.decompose_goal("goal-1", "Summarize PDFs")
-
-    assert boss._llm.mock_calls == []
+    mock_run.assert_not_called()
     db = await mgr.open_read()
     try:
         cursor = await db.execute(
