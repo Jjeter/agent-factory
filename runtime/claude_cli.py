@@ -20,6 +20,9 @@ own Claude subscription. Containment flags, applied to every call:
 
 ``ANTHROPIC_API_KEY`` is removed from the child's environment so the process
 uses the subscription login instead of billing an API key.
+
+Runs share the owner's usage limits with interactive use, so at most
+``AGENT_FACTORY_MAX_CLAUDE`` (default 2) run at once per event loop; others wait.
 """
 from __future__ import annotations
 
@@ -28,14 +31,35 @@ import json
 import logging
 import os
 import tempfile
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
+
+import pydantic
 
 logger = logging.getLogger(__name__)
 
+_ModelT = TypeVar("_ModelT", bound=pydantic.BaseModel)
+
 _EMPTY_MCP_CONFIG = '{"mcpServers": {}}'
 DEFAULT_TIMEOUT_SECONDS = 900.0
+DEFAULT_MAX_CONCURRENT = 2
+
+# One semaphore per event loop: asyncio primitives can't be shared across loops.
+_run_limits: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _run_limit() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _run_limits.get(loop)
+    if sem is None:
+        limit = int(os.environ.get("AGENT_FACTORY_MAX_CLAUDE", DEFAULT_MAX_CONCURRENT))
+        sem = asyncio.Semaphore(max(1, limit))
+        _run_limits[loop] = sem
+    return sem
 
 # Credential locations a worker's Bash may not read (the sandbox allows other reads).
 DEFAULT_DENY_READ: tuple[str, ...] = (
@@ -147,8 +171,36 @@ async def run_claude(
     not read and ``allowed_domains`` the only hosts it may reach (none by default).
 
     Raises ClaudeCLIError on a non-zero exit, a timeout, unparseable output, or
-    an error result.
+    an error result. Waits for a free slot if AGENT_FACTORY_MAX_CLAUDE runs are active.
     """
+    async with _run_limit():
+        return await _run_claude_unlimited(
+            prompt,
+            model=model,
+            tools=tools,
+            cwd=cwd,
+            system_prompt=system_prompt,
+            json_schema=json_schema,
+            timeout=timeout,
+            claude_bin=claude_bin,
+            deny_read=deny_read,
+            allowed_domains=allowed_domains,
+        )
+
+
+async def _run_claude_unlimited(
+    prompt: str,
+    *,
+    model: str,
+    tools: list[str],
+    cwd: Path,
+    system_prompt: str,
+    json_schema: dict | None,
+    timeout: float,
+    claude_bin: str | None,
+    deny_read: list[str] | tuple[str, ...],
+    allowed_domains: list[str] | tuple[str, ...],
+) -> ClaudeResult:
     claude_bin = claude_bin or os.environ.get("AGENT_FACTORY_CLAUDE_BIN", "claude")
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
 
@@ -199,3 +251,52 @@ async def run_claude(
             ) from exc
         raise ClaudeCLIError(f"claude exited {proc.returncode}; stderr: {stderr[-300:]!r}")
     return parse_result(stdout)
+
+
+def structured_data(result: ClaudeResult) -> Any:
+    """Return a run's structured output, falling back to parsing its text as JSON."""
+    if result.structured is not None:
+        return result.structured
+    try:
+        return json.loads(result.text)
+    except json.JSONDecodeError as exc:
+        raise ClaudeCLIError(f"output is not JSON: {result.text[:200]!r}") from exc
+
+
+async def run_claude_structured(
+    prompt: str,
+    output_type: type[_ModelT],
+    *,
+    model: str,
+    system_prompt: str = "",
+    tools: list[str] | tuple[str, ...] = (),
+    cwd: Path | None = None,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> _ModelT:
+    """Run `claude -p` with ``output_type``'s JSON schema and return a validated instance.
+
+    With no ``tools`` (the default) the model can only answer. ``cwd`` defaults to a
+    fresh empty directory, so no project files or CLAUDE.md are in reach.
+
+    Raises ClaudeCLIError if the run fails or its output doesn't match ``output_type``.
+    """
+    async def _run(workdir: Path) -> ClaudeResult:
+        return await run_claude(
+            prompt,
+            model=model,
+            tools=list(tools),
+            cwd=workdir,
+            system_prompt=system_prompt,
+            json_schema=output_type.model_json_schema(),
+            timeout=timeout,
+        )
+
+    if cwd is None:
+        with tempfile.TemporaryDirectory(prefix="agent-factory-cwd-") as tmp:
+            result = await _run(Path(tmp))
+    else:
+        result = await _run(cwd)
+    try:
+        return output_type.model_validate(structured_data(result))
+    except pydantic.ValidationError as exc:
+        raise ClaudeCLIError(f"output doesn't match {output_type.__name__}: {exc}") from exc

@@ -12,12 +12,19 @@ from pathlib import Path
 
 import pytest
 
+import asyncio
+
+import pydantic
+
+import runtime.claude_cli as claude_cli
 from runtime.claude_cli import (
     DEFAULT_DENY_READ,
     ClaudeCLIError,
+    ClaudeResult,
     build_command,
     parse_result,
     run_claude,
+    run_claude_structured,
     sandbox_settings,
 )
 
@@ -138,6 +145,9 @@ if mode == "error":
 if mode == "crash":
     sys.stderr.write("segfault-ish")
     sys.exit(2)
+if mode == "textjson":
+    print(json.dumps({{"result": json.dumps({{"ok": True}}), "is_error": False}}))
+    sys.exit(0)
 print(json.dumps({{"result": "done", "is_error": False, "structured_output": {{"ok": True}}}}))
 """
 
@@ -215,3 +225,82 @@ async def test_run_claude_missing_binary_raises(tmp_path):
         await run_claude(
             "x", model="haiku", tools=[], cwd=tmp_path, claude_bin=str(tmp_path / "nope")
         )
+
+
+
+# ── run_claude_structured ────────────────────────────────────────────────────
+
+
+class _Ok(pydantic.BaseModel):
+    ok: bool
+
+
+class _NeedsX(pydantic.BaseModel):
+    x: int
+
+
+@pytest.mark.asyncio
+async def test_run_claude_structured_validates_and_isolates(fake_claude):
+    res = await run_claude_structured("Answer", _Ok, model="sonnet", system_prompt="Be brief.")
+    assert res == _Ok(ok=True)
+
+    rec = json.loads(fake_claude.read_text())
+    argv = rec["argv"]
+    assert argv[argv.index("--tools") + 1] == ""  # no tools: answer only
+    assert "--allowedTools" not in argv
+    assert json.loads(argv[argv.index("--json-schema") + 1]) == _Ok.model_json_schema()
+    assert argv[argv.index("--model") + 1] == "sonnet"
+    assert not Path(rec["cwd"]).exists()  # a throwaway directory, removed afterwards
+
+
+@pytest.mark.asyncio
+async def test_run_claude_structured_uses_given_cwd_and_tools(fake_claude, tmp_path):
+    await run_claude_structured("Answer", _Ok, model="sonnet", tools=["Read"], cwd=tmp_path)
+    rec = json.loads(fake_claude.read_text())
+    assert Path(rec["cwd"]) == tmp_path
+    assert rec["argv"][rec["argv"].index("--tools") + 1] == "Read"
+
+
+@pytest.mark.asyncio
+async def test_run_claude_structured_falls_back_to_text_json(fake_claude, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "textjson")
+    assert await run_claude_structured("Answer", _Ok, model="haiku") == _Ok(ok=True)
+
+
+@pytest.mark.asyncio
+async def test_run_claude_structured_rejects_mismatched_output(fake_claude):
+    with pytest.raises(ClaudeCLIError, match="_NeedsX"):
+        await run_claude_structured("Answer", _NeedsX, model="haiku")
+
+
+# ── concurrency cap ──────────────────────────────────────────────────────────
+
+
+async def _peak_concurrency(monkeypatch, runs: int) -> int:
+    active = peak = 0
+
+    async def fake_unlimited(prompt, **kwargs):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.02)
+        active -= 1
+        return ClaudeResult(text="ok")
+
+    monkeypatch.setattr(claude_cli, "_run_claude_unlimited", fake_unlimited)
+    await asyncio.gather(
+        *[run_claude("x", model="haiku", tools=[], cwd=Path(".")) for _ in range(runs)]
+    )
+    return peak
+
+
+@pytest.mark.asyncio
+async def test_run_claude_caps_concurrency_at_two_by_default(monkeypatch):
+    monkeypatch.delenv("AGENT_FACTORY_MAX_CLAUDE", raising=False)
+    assert await _peak_concurrency(monkeypatch, runs=5) == 2
+
+
+@pytest.mark.asyncio
+async def test_run_claude_concurrency_cap_from_env(monkeypatch):
+    monkeypatch.setenv("AGENT_FACTORY_MAX_CLAUDE", "1")
+    assert await _peak_concurrency(monkeypatch, runs=3) == 1

@@ -18,8 +18,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pydantic
-from anthropic import AsyncAnthropic
 
+from runtime.claude_cli import run_claude_structured
 from runtime.config import AgentConfig
 from runtime.heartbeat import BaseAgent
 from runtime.models import GoalStatus, ReviewStatus, TaskStatus, _now_iso, _uuid
@@ -29,7 +29,7 @@ from runtime.state_machine import InvalidTransitionError, TaskStateMachine
 logger = logging.getLogger(__name__)
 
 # Model used for all boss LLM calls (per CONTEXT.md: boss always uses Sonnet)
-_BOSS_MODEL = "claude-sonnet-4-6"
+_BOSS_MODEL = "sonnet"  # `claude --model` alias
 
 # Stuck detection constants
 STUCK_THRESHOLD = timedelta(minutes=30)
@@ -84,7 +84,6 @@ class BossAgent(BaseAgent):
 
     def __init__(self, config: AgentConfig, notifier: Notifier | None = None) -> None:
         super().__init__(config, notifier)
-        self._llm = AsyncAnthropic()  # reads ANTHROPIC_API_KEY from env
         self._heartbeat_counter: int = 0
         self._alerted_awol: set[str] = set()
 
@@ -186,26 +185,18 @@ class BossAgent(BaseAgent):
     ) -> None:
         """Call LLM to generate an unblocking hint; post as task_comment."""
         try:
-            parsed = await self._llm.messages.parse(
+            result = await run_claude_structured(
+                f"Task title: {title}\n"
+                f"Description: {description}\n"
+                "What should the worker try next?",
+                UnblockingHint,
                 model=_BOSS_MODEL,
-                max_tokens=512,
-                system=(
+                system_prompt=(
                     "You are a boss agent. A task is stuck. Provide a single concrete, "
                     "actionable hint to unblock the assigned worker. Be specific."
                 ),
-                messages=[
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Task title: {title}\n"
-                            f"Description: {description}\n"
-                            "What should the worker try next?"
-                        ),
-                    }
-                ],
-                output_format=UnblockingHint,
             )
-            hint = parsed.parsed_output.hint
+            hint = result.hint
         except Exception:
             logger.exception("LLM unblocking hint failed for task %s", task_id)
             hint = (
@@ -352,26 +343,18 @@ class BossAgent(BaseAgent):
             return False  # No completed work — cannot be done
         summary_text = "\n".join(f"- {s}" for s in completed_summaries)
         try:
-            parsed = await self._llm.messages.parse(
+            result = await run_claude_structured(
+                f"Goal: {goal_desc}\n\n"
+                f"Completed tasks:\n{summary_text}\n\n"
+                "Is this goal fully achieved by these completed tasks?",
+                GoalCompletionResult,
                 model=_BOSS_MODEL,
-                max_tokens=512,
-                system=(
+                system_prompt=(
                     "You are evaluating whether a goal has been fully achieved. "
                     "Answer strictly with the structured format."
                 ),
-                messages=[
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Goal: {goal_desc}\n\n"
-                            f"Completed tasks:\n{summary_text}\n\n"
-                            "Is this goal fully achieved by these completed tasks?"
-                        ),
-                    }
-                ],
-                output_format=GoalCompletionResult,
             )
-            return parsed.parsed_output.is_complete
+            return result.is_complete
         except Exception:
             logger.exception("LLM goal completion check failed")
             return False  # Fail safe: treat as incomplete
@@ -510,20 +493,19 @@ class BossAgent(BaseAgent):
     async def _decompose_goal(self, goal_description: str) -> list[TaskSpec]:
         """Call LLM to decompose goal into 3-5 TaskSpec objects."""
         try:
-            parsed = await self._llm.messages.parse(
+            result = await run_claude_structured(
+                f"Goal: {goal_description}",
+                DecompositionResult,
                 model=_BOSS_MODEL,
-                max_tokens=2048,
-                system=(
+                system_prompt=(
                     "You are a boss agent coordinating a cluster of AI workers. "
                     "Decompose the goal into 3-5 concrete, non-overlapping tasks. "
                     "Each task must be assigned to exactly one worker role and must specify "
                     "at least 2 reviewer roles that are DIFFERENT from the assigned_role. "
                     "Use model_tier 'haiku' by default, 'sonnet' for complex tasks."
                 ),
-                messages=[{"role": "user", "content": f"Goal: {goal_description}"}],
-                output_format=DecompositionResult,
             )
-            return parsed.parsed_output.tasks
+            return result.tasks
         except Exception:
             logger.exception("LLM decomposition failed for goal: %s", goal_description[:80])
             raise

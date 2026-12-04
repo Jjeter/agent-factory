@@ -17,9 +17,9 @@ to an approved task:
 - Generated clusters, including the committed `clusters/demo-date-arithmetic/`, start containers
   that exit immediately.
 
-Workers now run each task and review as a headless Claude Code process (`claude -p`) with file
-tools and Bash in a workspace directory, but the boss and the factory pipeline still make plain API
-calls. `docs/known-issues.md` has the details and line references, and
+Every LLM call (worker tasks and reviews, the boss, the factory pipeline) now runs as a headless
+Claude Code process (`claude -p`) on your own Claude login, with no API key. Workers get file tools
+and a sandboxed Bash in a workspace directory. `docs/known-issues.md` has the details and line references, and
 `docs/HANDOFF-2026-12-02.md` has the plan for picking the project back up.
 
 ## Development
@@ -31,15 +31,16 @@ pip install -e '.[dev]'
 pytest
 ```
 
-The tests mock all LLM calls and need no API key. The agents themselves call the Anthropic API
-directly and read `ANTHROPIC_API_KEY` from the environment.
+The tests mock all LLM calls. The agents run the `claude` CLI, so it must be installed and signed
+in; `AGENT_FACTORY_MAX_CLAUDE` (default 2) caps how many `claude` processes run at once.
+`AGENT_FACTORY_LIVE=1 pytest tests/test_claude_cli_live.py --no-cov` checks the real CLI.
 
 The pieces that do work on their own:
 
 - `cluster db up` / `cluster db reset` create or reset a cluster database.
 - `cluster goal set`, `cluster tasks list`, `cluster agents status` and `cluster approve` operate
   on a cluster database (`--db-path` or `CLUSTER_DB_PATH`). `goal set` calls the boss to
-  decompose the goal, so it needs an API key.
+  decompose the goal, so it needs a signed-in `claude` CLI.
 - `agent-factory list` and `status` show factory jobs from `~/.agent-factory/factory.db` (or
   `FACTORY_HOME`). `agent-factory approve` and `logs` read cluster databases under `./clusters/`
   (or `FACTORY_CLUSTERS_BASE`).

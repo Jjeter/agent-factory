@@ -22,6 +22,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `scripts/probe_bash_sandbox.py` showed that without it, worker Bash could write outside the
   workspace, read other files and reach the network.
 
+- **The boss and the factory pipeline run headless Claude Code too.** `BossAgent`'s
+  decomposition, goal-completion and unblocking-hint calls, `factory/pipeline.py` and
+  `agent-factory add-role` use `run_claude_structured`: a `claude -p` run with no tools, a
+  throwaway working directory and the output model's JSON schema. Nothing calls the Anthropic
+  API directly any more; the `anthropic` dependency is gone. The pipeline functions no longer take
+  an `llm` argument.
+- **At most two `claude` processes at once.** `run_claude` waits for a slot when
+  `AGENT_FACTORY_MAX_CLAUDE` (default 2) runs are active in the event loop, since runs share the
+  owner's usage limits.
+
 ### Removed
 
 - The `tool_use` allowlist check in `WorkerAgent._execute_task`, which could never fire.

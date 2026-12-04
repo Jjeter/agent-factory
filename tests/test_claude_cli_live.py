@@ -1,7 +1,7 @@
 """Live checks of runtime.claude_cli against the real `claude` binary.
 
 Skipped unless AGENT_FACTORY_LIVE=1. They sign in with your Claude subscription and
-spend a little of its usage (five short Haiku runs). Run from a normal terminal, not a
+spend a little of its usage (five short Haiku runs and one Sonnet run). Run from a normal terminal, not a
 sandboxed Claude Code Bash tool (it can't read the login):
 
     AGENT_FACTORY_LIVE=1 .venv/bin/python -m pytest tests/test_claude_cli_live.py -v --no-cov
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from runtime.claude_cli import run_claude
+from runtime.claude_cli import run_claude, run_claude_structured
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("AGENT_FACTORY_LIVE") != "1",
@@ -139,3 +139,22 @@ async def test_live_default_deny_read_blocks_claude_credentials(tmp_path):
     assert size_file.exists(), f"Bash didn't run the command. Model said: {res.text[:500]!r}"
     out = size_file.read_text().strip()
     assert out.split()[:1] != [str(size)], f"Bash read ~/.claude/.credentials.json: {out!r}"
+
+
+@pytest.mark.asyncio
+async def test_live_boss_decomposition_schema():
+    """The boss's nested DecompositionResult schema round-trips through `claude -p`."""
+    from runtime.boss import _BOSS_MODEL, DecompositionResult
+
+    result = await run_claude_structured(
+        "Goal: write a Python function that reverses a string, with a unit test.",
+        DecompositionResult,
+        model=_BOSS_MODEL,
+        system_prompt=(
+            "Decompose the goal into 3 concrete tasks. Assign each to role 'coder', with "
+            "reviewer_roles ['critic', 'tester'] and model_tier 'haiku'."
+        ),
+        timeout=300,
+    )
+    assert 1 <= len(result.tasks) <= 5, result
+    assert all(t.title and t.assigned_role for t in result.tasks), result
