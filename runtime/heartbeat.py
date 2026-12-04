@@ -27,7 +27,8 @@ class BaseAgent:
         self._notifier = notifier or StdoutNotifier()
         self._db = DatabaseManager(Path(config.db_path) if config.db_path else Path(":memory:"))
         self._stop_event = asyncio.Event()
-        self._state_path = STATE_DIR / f"{config.agent_id}.json"
+        self._state_dir = Path(config.state_dir) if config.state_dir else STATE_DIR
+        self._state_path = self._state_dir / f"{config.agent_id}.json"
         self._current_task_id: str | None = None
         self._resumed_task_id: str | None = None
 
@@ -53,6 +54,22 @@ class BaseAgent:
                     pass  # Normal: interval elapsed, continue loop
         finally:
             await self._on_shutdown()
+
+    async def run_once(self) -> None:
+        """Run a single heartbeat tick (resuming a recorded task first), then shut down."""
+        self._resumed_task_id = self._load_state().get("current_task_id")
+        try:
+            await self._tick()
+        finally:
+            await self._on_shutdown()
+
+    def request_stop(self) -> None:
+        """Ask the loop to exit after the current tick (or at once if it's sleeping)."""
+        self._stop_event.set()
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._stop_event.is_set()
 
     async def _tick(self) -> None:
         """One heartbeat cycle: set working, run hooks, log, set idle, write state."""
@@ -116,7 +133,7 @@ class BaseAgent:
 
     async def _write_state_file(self) -> None:
         """Write {last_heartbeat, current_task_id} atomically via tmp + Path.replace()."""
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        self._state_dir.mkdir(parents=True, exist_ok=True)
         state = {
             "last_heartbeat": _now_iso(),
             "current_task_id": getattr(self, "_current_task_id", None),

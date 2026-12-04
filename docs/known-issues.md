@@ -4,9 +4,11 @@ Found during the 2026-12-02 cleanup and review, and checked against the code at 
 numbers refer to commit `cf9a4be` (the code under `runtime/` and `factory/` is unchanged since
 `21d2934`). Delete an entry when its fix lands.
 
-No path through v0.1.0 takes a goal to an approved task. `create` stops at the first factory
-task, `demo` waits forever, and a generated cluster's containers exit as soon as they start. The
-151 passing tests don't catch this because they mock the LLM and test each piece on its own.
+`create` stops at the first factory task, `demo` waits forever, and a generated cluster's
+containers have no `claude` to run their agents. One goal has run end to end on the host
+(2026-12-04, the demo cluster with `cluster run-agent`), but only after its task order was fixed
+by hand, and the boss judged it complete from task titles alone (see the boss entries below). The passing tests don't catch this because they mock the LLM and test each piece on its
+own.
 
 ## `agent-factory create` can't produce a cluster
 
@@ -50,21 +52,8 @@ so it hits every problem in the section above. Then `_poll_demo_until_approved` 
 waits for an approved task in `clusters/demo-date-arithmetic/db/cluster.db`. Nothing writes tasks
 to that file: the committed copy has no goals and no tasks. The loop never exits.
 
-Nothing starts the demo cluster's own boss and coder either, so the walkthrough the README used to
-describe (the boss decomposing the goal, the coder executing tasks) can't happen.
-
-## Generated clusters exit on startup
-
-Every generated `docker-compose.yml` and `Dockerfile` runs `python -m runtime.cli run-agent`
-(`factory/generator.py:62,70,79,146,158`; the committed demo cluster has the same commands). There
-is no `run-agent` command, and `runtime/cli.py` has no `if __name__ == "__main__":` block, so
-`python -m runtime.cli` imports the module and exits 0 without doing anything. Running
-`python -m runtime.cli run-agent --role boss` confirms it. Every container stops immediately and
-`docker compose up -d` still reports success.
-
-Fixing this needs a `run-agent` command that loads `config/cluster.yaml` and the role's YAML,
-builds a `BossAgent` or `WorkerAgent`, and runs it, plus a `__main__` block or an entry point the
-containers can call.
+`demo` also doesn't start the demo cluster's own boss and coder. `cluster run-agent` can start them
+by hand on the host (README, "Running a cluster by hand").
 
 ## The CI smoke test can't fail
 
@@ -97,6 +86,42 @@ to one agent, so running several agents of the same role spreads claiming but no
 
 Fix: pass the cluster's role list into the decomposition prompt, constrain `assigned_role` and
 `reviewer_roles` to it, and resolve reviewers from the cluster config instead of `agent_status`.
+
+## Task priority has no defined direction, and tasks have no order
+
+Workers claim the highest `priority` first (`runtime/worker.py`, `ORDER BY priority DESC`), but the
+decomposition prompt never says which way priority runs, and tasks have no dependencies. In the
+first host run (2026-12-04, demo cluster, a `days_between` goal), Sonnet numbered the tasks as
+steps: implement = 1, write tests = 2, run tests = 3, critic review = 4. Workers would have done
+them in reverse, and the critic would have reviewed code that didn't exist yet. The same run also
+produced a "run the tests" task and a critic task that only repeat the Evidence section and the peer
+review. It assigned reviewers to a `tester` role the cluster doesn't have.
+
+Fix: tell the boss that higher priority runs first (or add a `depends_on` column that workers
+respect), and that peer review and evidence are built in, so it shouldn't create tasks for them.
+
+## Gap fill re-decomposes the whole goal
+
+Every third tick, `BossAgent._gap_fill_and_completion_check` (`runtime/boss.py`) asks Sonnet
+whether the goal is done. It sends only the approved tasks' titles and the first 100 characters of
+their descriptions: no evidence, no output, no file contents. If the answer is no and no work is
+active, "gap fill" calls `decompose_goal` with the goal text alone. That doesn't fill gaps. It
+starts over and recreates tasks that are already approved.
+
+In the first host run (2026-12-04), two approved tasks (implement `days_between`, write its tests)
+were judged incomplete. The logged reason: the goal asks for the tests to be run and for a critic
+review, "neither step appears in the completed tasks, and nothing shows the tests passing". Both had
+happened: the coder's Evidence sections showed the tests passing, and the critic had approved both
+tasks in peer review. The check sees neither. (The run had deleted the boss's separate "run the
+tests" and "critic review" tasks by hand, which is why no task title mentioned them.) The boss then
+created four new tasks, including copies of both approved ones. Nothing stops this repeating, since the next check sees the same kind of summaries. The
+check's `reason` was thrown away until this was found; it's now logged. Once the copies of "run
+the tests" and "critic review" were approved, the check passed, and said why it shouldn't be
+trusted: "I haven't seen the test output or the files, so this rests on the task list."
+
+Fix: pass the approved tasks' results (their documents) to the completion check, and give gap fill
+the goal, the completed work and the check's reason, so it only asks for what's missing. Cap the
+number of gap-fill rounds per goal.
 
 ## Rejections never escalate the model, and nothing caps retries
 
@@ -134,8 +159,13 @@ Agents now run the host's `claude` CLI on the owner's login (`runtime/claude_cli
 `factory/generator.py` still writes clusters for Docker: containers that would run the agents,
 a `requirements.txt` with `anthropic`, and a `launch.sh` that refuses to start without
 `ANTHROPIC_API_KEY`. Containers have no `claude` binary or login, and mounting Claude
-credentials into them is ruled out (`docs/HANDOFF-2026-12-02.md`). Agents should run on the
-host; the generator, `launch.sh` and the demo cluster need reworking to match.
+credentials into them is ruled out (`docs/HANDOFF-2026-12-02.md`). The containers' command,
+`python -m runtime.cli run-agent --role <role>`, now exists, but it hasn't been tried inside a
+container, and an agent there would fail on its first `claude` call anyway.
+
+Agents should run on the host with `cluster run-agent`. The generator, `launch.sh` and the demo
+cluster need reworking to match. The demo's `config/cluster.yaml` sets `db_path: /data/cluster.db`
+(a container path), so on the host pass `--db-path`.
 
 ## Workers have no network, and roles can't change that
 

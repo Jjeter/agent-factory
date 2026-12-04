@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`cluster run-agent`** runs one of a cluster's agents on the host: `BossAgent` for
+  `--role boss`, `WorkerAgent` otherwise. It merges `config/cluster.yaml` with
+  `config/agents/<role>.yaml`, resolves relative paths against `--cluster-dir`, and takes
+  `--db-path`, `--interval`, `--jitter` and `--once`. The first SIGINT or SIGTERM stops after the
+  current tick; a second one aborts. `python -m runtime.cli` now runs the `cluster` CLI, the
+  command generated clusters already call.
+
+### Fixed
+
+- `AgentConfig.state_dir` was ignored; agents always wrote state files to the package's
+  `runtime/state/`. They now use `state_dir` when it's set.
+- Cancelling a `claude` run left the process running. It's now killed. Each run also gets its own
+  session, so a terminal's Ctrl-C no longer kills the run that `run-agent`'s graceful stop waits
+  for. An error result with no message now reports Claude Code's error subtype instead of `None`.
+- `cluster approve` needed the full task ID, but `cluster tasks list` shows only the first 8
+  characters. It now accepts any prefix that matches exactly one task.
+- The boss now logs why it judged a goal complete or not; the reason was discarded.
+- `cluster goal set` said the boss would decompose the goal on its next heartbeat. It already has.
+- `agent-factory add-role` wrote role files to `<cluster>/agents/`, where nothing reads them. It
+  now writes to `config/agents/`, alongside the generated roles.
+
 ### Changed
 
 - **Workers run headless Claude Code.** `WorkerAgent` runs each task and each peer review as a

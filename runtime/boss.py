@@ -354,6 +354,9 @@ class BossAgent(BaseAgent):
                     "Answer strictly with the structured format."
                 ),
             )
+            logger.info(
+                "Boss: goal complete=%s: %s", result.is_complete, result.reason[:300]
+            )
             return result.is_complete
         except Exception:
             logger.exception("LLM goal completion check failed")

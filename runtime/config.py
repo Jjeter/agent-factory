@@ -29,7 +29,9 @@ class AgentConfig(BaseModel):
     # Each sleep is interval_seconds ± jitter_seconds. Must be below interval_seconds, or sleeps
     # clamp to 0 and the agent ticks back to back. Unset: min(30, interval_seconds / 2).
     jitter_seconds: float = Field(default=DEFAULT_JITTER_SECONDS, ge=0.0)
-    state_dir: Path = Field(default=Path("runtime/state"))
+    # Where the agent keeps its <agent_id>.json state file; None means the package's
+    # runtime/state/ (heartbeat.STATE_DIR). Give each cluster its own.
+    state_dir: Optional[Path] = Field(default=None)
     # Optional DB path for direct construction in tests/heartbeat
     db_path: Optional[str] = Field(default=None)
     # WorkerAgent role-specific fields (populated from role YAML overlay)
@@ -77,6 +79,18 @@ class AgentConfig(BaseModel):
         return self
 
 
+def load_agent_config_dict(path: Path, cluster_config_path: Path | None = None) -> dict:
+    """Return the merged, unvalidated config dict: cluster YAML first, role YAML on top.
+
+    Raises FileNotFoundError if either file is missing.
+    """
+    raw: dict = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if cluster_config_path is None:
+        return raw
+    cluster_raw: dict = yaml.safe_load(cluster_config_path.read_text(encoding="utf-8")) or {}
+    return {**cluster_raw, **raw}
+
+
 def load_agent_config(
     path: Path, cluster_config_path: Path | None = None
 ) -> AgentConfig:
@@ -97,12 +111,4 @@ def load_agent_config(
         FileNotFoundError: If path or cluster_config_path does not exist.
         pydantic.ValidationError: If required fields are missing or invalid.
     """
-    raw: dict = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if cluster_config_path is not None:
-        cluster_raw: dict = yaml.safe_load(
-            cluster_config_path.read_text(encoding="utf-8")
-        )
-        merged = {**cluster_raw, **raw}
-    else:
-        merged = raw
-    return AgentConfig.model_validate(merged)
+    return AgentConfig.model_validate(load_agent_config_dict(path, cluster_config_path))
