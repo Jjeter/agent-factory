@@ -11,6 +11,12 @@ own Claude subscription. Containment flags, applied to every call:
 - ``--strict-mcp-config`` with an empty ``--mcp-config``: no MCP servers, so no
   claude.ai connectors. ``--tools`` alone doesn't block them; see
   ``scripts/probe-mcp-containment.sh``.
+- ``--settings`` with Claude Code's sandbox enabled for Bash: writes only in the
+  working directory, no network, no reading the paths in ``DEFAULT_DENY_READ``,
+  and no unsandboxed escape hatch. ``--restricted`` skips the owner's own sandbox
+  settings, so without this a worker's Bash runs with the owner's full
+  permissions; see ``scripts/probe_bash_sandbox.py``. ``failIfUnavailable`` makes
+  a run fail rather than run Bash unsandboxed where the sandbox can't start.
 
 ``ANTHROPIC_API_KEY`` is removed from the child's environment so the process
 uses the subscription login instead of billing an API key.
@@ -31,6 +37,33 @@ logger = logging.getLogger(__name__)
 _EMPTY_MCP_CONFIG = '{"mcpServers": {}}'
 DEFAULT_TIMEOUT_SECONDS = 900.0
 
+# Credential locations a worker's Bash may not read (the sandbox allows other reads).
+DEFAULT_DENY_READ: tuple[str, ...] = (
+    "~/.claude/.credentials.json",
+    "~/.ssh",
+    "~/.aws",
+    "~/.config/gh",
+    "~/.netrc",
+    "~/.gnupg",
+)
+
+
+def sandbox_settings(
+    deny_read: list[str] | tuple[str, ...] = DEFAULT_DENY_READ,
+    allowed_domains: list[str] | tuple[str, ...] = (),
+) -> dict:
+    """Return the ``--settings`` object that sandboxes a run's Bash commands."""
+    return {
+        "sandbox": {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "autoAllowBashIfSandboxed": True,
+            "allowUnsandboxedCommands": False,
+            "network": {"allowedDomains": list(allowed_domains)},
+            "filesystem": {"denyRead": list(deny_read)},
+        }
+    }
+
 
 class ClaudeCLIError(RuntimeError):
     """The `claude` process failed, timed out, or returned an error result."""
@@ -50,6 +83,7 @@ def build_command(
     model: str,
     tools: list[str],
     mcp_config_path: Path,
+    settings_path: Path | None = None,
     system_prompt: str = "",
     json_schema: dict | None = None,
     claude_bin: str = "claude",
@@ -69,6 +103,8 @@ def build_command(
     ]
     if tools:
         cmd += ["--allowedTools", tool_list]
+    if settings_path is not None:
+        cmd += ["--settings", str(settings_path)]
     if system_prompt:
         cmd += ["--append-system-prompt", system_prompt]
     if json_schema is not None:
@@ -102,8 +138,13 @@ async def run_claude(
     json_schema: dict | None = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     claude_bin: str | None = None,
+    deny_read: list[str] | tuple[str, ...] = DEFAULT_DENY_READ,
+    allowed_domains: list[str] | tuple[str, ...] = (),
 ) -> ClaudeResult:
     """Run `claude -p` in ``cwd`` with ``prompt`` on stdin and return its result.
+
+    Bash runs sandboxed (see the module docstring): ``deny_read`` lists paths it may
+    not read and ``allowed_domains`` the only hosts it may reach (none by default).
 
     Raises ClaudeCLIError on a non-zero exit, a timeout, unparseable output, or
     an error result.
@@ -114,10 +155,15 @@ async def run_claude(
     with tempfile.TemporaryDirectory(prefix="agent-factory-") as tmp:
         mcp_config_path = Path(tmp) / "mcp.json"
         mcp_config_path.write_text(_EMPTY_MCP_CONFIG, encoding="utf-8")
+        settings_path = Path(tmp) / "settings.json"
+        settings_path.write_text(
+            json.dumps(sandbox_settings(deny_read, allowed_domains)), encoding="utf-8"
+        )
         cmd = build_command(
             model=model,
             tools=tools,
             mcp_config_path=mcp_config_path,
+            settings_path=settings_path,
             system_prompt=system_prompt,
             json_schema=json_schema,
             claude_bin=claude_bin,

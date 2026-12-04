@@ -13,10 +13,12 @@ from pathlib import Path
 import pytest
 
 from runtime.claude_cli import (
+    DEFAULT_DENY_READ,
     ClaudeCLIError,
     build_command,
     parse_result,
     run_claude,
+    sandbox_settings,
 )
 
 
@@ -39,6 +41,33 @@ def test_build_command_applies_containment_flags(tmp_path):
     assert _flag_value(cmd, "--allowedTools") == "Read,Bash"
     assert _flag_value(cmd, "--model") == "haiku"
     assert _flag_value(cmd, "--output-format") == "json"
+
+
+def test_build_command_passes_settings_path(tmp_path):
+    settings = tmp_path / "settings.json"
+    cmd = build_command(
+        model="haiku", tools=["Bash"], mcp_config_path=tmp_path / "m.json", settings_path=settings
+    )
+    assert _flag_value(cmd, "--settings") == str(settings)
+    assert "--settings" not in build_command(
+        model="haiku", tools=["Bash"], mcp_config_path=tmp_path / "m.json"
+    )
+
+
+def test_sandbox_settings_lock_down_bash():
+    sb = sandbox_settings()["sandbox"]
+    assert sb["enabled"] is True
+    assert sb["failIfUnavailable"] is True
+    assert sb["allowUnsandboxedCommands"] is False
+    assert sb["network"]["allowedDomains"] == []
+    assert "~/.claude/.credentials.json" in sb["filesystem"]["denyRead"]
+    assert sb["filesystem"]["denyRead"] == list(DEFAULT_DENY_READ)
+
+
+def test_sandbox_settings_custom_lists():
+    sb = sandbox_settings(deny_read=["/secret"], allowed_domains=["pypi.org"])["sandbox"]
+    assert sb["filesystem"]["denyRead"] == ["/secret"]
+    assert sb["network"]["allowedDomains"] == ["pypi.org"]
 
 
 def test_build_command_no_tools_passes_empty_tools_and_no_allowlist(tmp_path):
@@ -98,6 +127,7 @@ record = {{
     "cwd": os.getcwd(),
     "has_api_key": "ANTHROPIC_API_KEY" in os.environ,
     "mcp": open(sys.argv[sys.argv.index("--mcp-config") + 1]).read(),
+    "settings": open(sys.argv[sys.argv.index("--settings") + 1]).read(),
 }}
 open(os.environ["FAKE_RECORD"], "w").write(json.dumps(record))
 if mode == "sleep":
@@ -137,7 +167,18 @@ async def test_run_claude_passes_prompt_on_stdin_in_cwd(fake_claude, tmp_path):
     assert rec["stdin"] == "Do the task"
     assert Path(rec["cwd"]) == work
     assert json.loads(rec["mcp"]) == {"mcpServers": {}}
+    assert json.loads(rec["settings"]) == sandbox_settings()
     assert "Do the task" not in rec["argv"]
+
+
+@pytest.mark.asyncio
+async def test_run_claude_passes_custom_sandbox_lists(fake_claude, tmp_path):
+    await run_claude(
+        "x", model="haiku", tools=["Bash"], cwd=tmp_path,
+        deny_read=["/secret"], allowed_domains=["pypi.org"],
+    )
+    rec = json.loads(fake_claude.read_text())
+    assert json.loads(rec["settings"]) == sandbox_settings(["/secret"], ["pypi.org"])
 
 
 @pytest.mark.asyncio

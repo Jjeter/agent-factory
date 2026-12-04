@@ -135,15 +135,12 @@ Workers run `claude -p` on the owner's subscription login (`runtime/claude_cli.p
 `ANTHROPIC_API_KEY`. Until they move to `run_claude` too, a cluster can't run on a subscription
 alone.
 
-## Worker Bash isn't sandboxed
+## Workers have no network, and roles can't change that
 
-`claude_tools` defaults to Read, Write, Edit, Glob, Grep and Bash. `--restricted` confines the file
-tools to the worker's `workspace_dir`, but not Bash, and because `--restricted` ignores user,
-project and local settings files, Claude Code's sandbox settings don't apply either. A worker's
-Bash commands run with the owner's full permissions. `--settings` still applies under
-`--restricted`, so passing sandbox settings that way may fix it; check with a probe like
-`scripts/probe-mcp-containment.sh` before relying on it. Until then, drop Bash from `claude_tools`
-for roles that don't need to run code.
+Worker Bash runs in Claude Code's sandbox with no allowed network domains
+(`runtime/claude_cli.py`, `sandbox_settings`), so a worker can't `pip install` or fetch anything.
+`run_claude` takes `allowed_domains`, but `WorkerAgent` doesn't pass it and `AgentConfig` has no
+field for it. Add one when a role needs network access.
 
 ## Weak test assertions
 
