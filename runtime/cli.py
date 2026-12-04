@@ -64,6 +64,142 @@ async def _do_reset(path: Path) -> None:
     await mgr.reset()
 
 
+# ---------------------------------------------------------------------------
+# cluster run-agent
+# ---------------------------------------------------------------------------
+
+
+def _build_run_agent_config(
+    cluster_dir: Path,
+    role: str,
+    db_path: str | None,
+    interval: float | None,
+    jitter: float | None,
+):
+    """Merge config/cluster.yaml and config/agents/<role>.yaml, resolving paths and overrides.
+
+    Relative paths (db_path, workspace_dir, state_dir) resolve against the cluster
+    directory, not the shell's working directory. Defaults: db/cluster.db, workspace/,
+    state/. Overriding the interval without a jitter drops the configured jitter so it
+    falls back to min(30, interval / 2).
+    """
+    from runtime.config import AgentConfig, load_agent_config_dict
+
+    role_path = cluster_dir / "config" / "agents" / f"{role}.yaml"
+    if not role_path.exists():
+        raise click.ClickException(f"No role file for '{role}': {role_path}")
+    cluster_path = cluster_dir / "config" / "cluster.yaml"
+    raw = load_agent_config_dict(role_path, cluster_path if cluster_path.exists() else None)
+
+    def _resolve(value: str | Path) -> Path:
+        path = Path(value).expanduser()
+        return path if path.is_absolute() else cluster_dir / path
+
+    raw["db_path"] = str(_resolve(db_path or raw.get("db_path") or "db/cluster.db"))
+    raw["workspace_dir"] = _resolve(raw.get("workspace_dir") or "workspace")
+    raw["state_dir"] = _resolve(raw.get("state_dir") or "state")
+    if interval is not None:
+        raw["interval_seconds"] = interval
+        if jitter is None:
+            raw.pop("jitter_seconds", None)
+    if jitter is not None:
+        raw["jitter_seconds"] = jitter
+    try:
+        return AgentConfig.model_validate(raw)
+    except ValueError as exc:  # pydantic.ValidationError subclasses ValueError
+        raise click.ClickException(f"Invalid config for '{role}': {exc}") from exc
+
+
+def _stop_handler(agent, agent_task: "asyncio.Task") -> "callable":
+    """First signal: stop after the current tick. Second: cancel the agent at once."""
+
+    def _handle() -> None:
+        if agent.stop_requested:
+            click.echo("Aborting.", err=True)
+            agent_task.cancel()
+        else:
+            click.echo(
+                "Stopping after the current tick; send the signal again to abort.", err=True
+            )
+            agent.request_stop()
+
+    return _handle
+
+
+async def _run_agent(agent, db_path: Path, once: bool) -> None:
+    import signal
+
+    from runtime.database import DatabaseManager
+
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    await DatabaseManager(db_path).up()  # idempotent
+    if once:
+        await agent.run_once()
+        return
+
+    loop = asyncio.get_running_loop()
+    agent_task = asyncio.create_task(agent.start())
+    handler = _stop_handler(agent, agent_task)
+    signals = (signal.SIGINT, signal.SIGTERM)
+    for sig in signals:
+        loop.add_signal_handler(sig, handler)
+    try:
+        await agent_task
+    except asyncio.CancelledError:
+        pass
+    finally:
+        for sig in signals:
+            loop.remove_signal_handler(sig)
+
+
+@cluster_cli.command(name="run-agent")
+@click.option("--role", required=True, help="Role to run; config/agents/<role>.yaml must exist.")
+@click.option(
+    "--cluster-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=".",
+    show_default=True,
+    help="Cluster directory containing config/cluster.yaml and config/agents/.",
+)
+@click.option(
+    "--db-path",
+    default=None,
+    envvar="CLUSTER_DB_PATH",
+    help="Database path, overriding cluster.yaml (relative paths resolve against --cluster-dir).",
+)
+@click.option("--interval", type=float, default=None, help="Override interval_seconds.")
+@click.option("--jitter", type=float, default=None, help="Override jitter_seconds.")
+@click.option("--once", is_flag=True, default=False, help="Run one heartbeat tick, then exit.")
+def run_agent(
+    role: str,
+    cluster_dir: Path,
+    db_path: str | None,
+    interval: float | None,
+    jitter: float | None,
+    once: bool,
+) -> None:
+    """Run one agent of a cluster on this machine: the boss for --role boss, else a worker.
+
+    LLM calls run the local `claude` CLI on your own login. Ctrl-C (or SIGTERM) stops
+    after the current tick; a second one aborts.
+    """
+    import logging
+
+    from runtime.boss import BossAgent
+    from runtime.worker import WorkerAgent
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    config = _build_run_agent_config(cluster_dir.resolve(), role, db_path, interval, jitter)
+    agent = BossAgent(config) if role == "boss" else WorkerAgent(config)
+    click.echo(
+        f"Running {config.agent_id} ({type(agent).__name__}) on {config.db_path}, "
+        f"every {config.interval_seconds:g}s ± {config.jitter_seconds:g}s"
+        + (" (one tick)" if once else ""),
+        err=True,
+    )
+    asyncio.run(_run_agent(agent, Path(config.db_path), once))
+
+
 @click.group()
 def factory_cli() -> None:
     """Agent Factory management."""
@@ -262,8 +398,8 @@ async def _do_factory_add_role(cluster_name: str, role_description: str) -> None
     )
     enriched_role = await _enrich_one_role(base_role)
 
-    agents_dir = cluster_dir / "agents"
-    agents_dir.mkdir(exist_ok=True)
+    agents_dir = cluster_dir / "config" / "agents"  # where run-agent looks for role files
+    agents_dir.mkdir(parents=True, exist_ok=True)
     role_yaml_path = agents_dir / f"{enriched_role.name}.yaml"
     role_yaml_path.write_text(render_agent_yaml(enriched_role), encoding="utf-8")
 
@@ -509,7 +645,7 @@ def goal_group() -> None:
 def goal_set(description: str, db_path: str) -> None:
     """Set or update the active goal. Archives any existing active goal."""
     asyncio.run(_do_goal_set(Path(db_path), description))
-    click.echo("Goal set. Boss will decompose into tasks on next heartbeat.")
+    click.echo("Goal set and decomposed into tasks; see `cluster tasks list`.")
 
 
 async def _do_goal_set(db_path: Path, description: str) -> None:
@@ -701,13 +837,25 @@ async def _do_approve(db_path: Path, task_id: str) -> None:
     mgr = DatabaseManager(db_path)
     db = await mgr.open_read()
     try:
-        async with db.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)) as cur:
-            row = await cur.fetchone()
+        # Accept the 8-character IDs `cluster tasks list` shows, if they match one task.
+        prefix = task_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        async with db.execute(
+            "SELECT id, status FROM tasks WHERE id = ? OR id LIKE ? ESCAPE '\\'",
+            (task_id, prefix + "%"),
+        ) as cur:
+            rows = await cur.fetchall()
     finally:
         await db.close()
 
-    if row is None:
+    exact = [r for r in rows if r["id"] == task_id]
+    if exact:
+        rows = exact
+    if not rows:
         raise ValueError(f"Task {task_id!r} not found")
+    if len(rows) > 1:
+        raise ValueError(f"Task ID {task_id!r} matches {len(rows)} tasks; give more of it")
+    row = rows[0]
+    task_id = row["id"]
 
     # Validate transition using TaskStateMachine — raises InvalidTransitionError if not in 'review'
     machine = TaskStateMachine()
@@ -722,3 +870,8 @@ async def _do_approve(db_path: Path, task_id: str) -> None:
         await db.commit()
     finally:
         await db.close()
+
+
+if __name__ == "__main__":
+    # `python -m runtime.cli <command>` runs the cluster CLI (e.g. run-agent).
+    cluster_cli()
