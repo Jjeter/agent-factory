@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   new `workspace_dir`. `ANTHROPIC_API_KEY` is removed from the child's environment. Workers must
   end their output with an Evidence section, and reviewers (read-only tools, JSON-schema output)
   judge it. `model_tier` maps to the `haiku`/`sonnet`/`opus` aliases.
+- **Worker Bash is sandboxed.** Every `claude -p` run also gets `--settings` enabling Claude Code's
+  sandbox: Bash writes only in the working directory, has no network, can't read common credential
+  paths (`DEFAULT_DENY_READ`, including `~/.claude/.credentials.json`), and has no unsandboxed
+  escape hatch. Where the sandbox can't start, the run fails instead of running Bash unsandboxed.
+  `scripts/probe_bash_sandbox.py` showed that without it, worker Bash could write outside the
+  workspace, read other files and reach the network.
 
 ### Removed
 
