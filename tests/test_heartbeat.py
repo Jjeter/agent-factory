@@ -146,18 +146,17 @@ async def test_status_transitions(tmp_path):
 # ---------------------------------------------------------------------------
 
 async def test_state_file_written(tmp_path, monkeypatch):
-    """runtime/state/<agent-id>.json exists with last_heartbeat and current_task_id."""
+    """<state_dir>/<agent-id>.json exists with last_heartbeat and current_task_id."""
     import json
     import runtime.heartbeat as heartbeat_mod
 
     state_dir = tmp_path / "state"
     state_dir.mkdir()
-    monkeypatch.setattr(heartbeat_mod, "STATE_DIR", state_dir)
 
     db_file = tmp_path / "agent.db"
     await _init_db(db_file)
 
-    cfg = _make_config(db_file)
+    cfg = _make_config(db_file).model_copy(update={"state_dir": state_dir})
     agent = FixedTickAgent(cfg, ticks=1)
     await agent.start()
 
@@ -180,12 +179,11 @@ async def test_state_file_corrupt(tmp_path, monkeypatch, caplog):
 
     state_dir = tmp_path / "state"
     state_dir.mkdir()
-    monkeypatch.setattr(heartbeat_mod, "STATE_DIR", state_dir)
 
     db_file = tmp_path / "agent.db"
     await _init_db(db_file)
 
-    cfg = _make_config(db_file)
+    cfg = _make_config(db_file).model_copy(update={"state_dir": state_dir})
 
     # Pre-write corrupt JSON
     corrupt_file = state_dir / f"{cfg.agent_id}.json"
@@ -454,3 +452,11 @@ async def test_crash_resume_skips_reassigned_task(tmp_path):
 
     # _resumed_task_id was cleared after first tick
     assert worker._resumed_task_id is None
+
+
+def test_state_dir_defaults_to_package_state_dir(tmp_path):
+    """With no state_dir configured, the state file goes to heartbeat.STATE_DIR."""
+    import runtime.heartbeat as heartbeat_mod
+
+    agent = FixedTickAgent(_make_config(tmp_path / "agent.db"), ticks=1)
+    assert agent._state_path.parent == heartbeat_mod.STATE_DIR

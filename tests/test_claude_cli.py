@@ -133,6 +133,8 @@ record = {{
     "stdin": sys.stdin.read(),
     "cwd": os.getcwd(),
     "has_api_key": "ANTHROPIC_API_KEY" in os.environ,
+    "pid": os.getpid(),
+    "pgrp": os.getpgrp(),
     "mcp": open(sys.argv[sys.argv.index("--mcp-config") + 1]).read(),
     "settings": open(sys.argv[sys.argv.index("--settings") + 1]).read(),
 }}
@@ -142,6 +144,9 @@ if mode == "sleep":
 if mode == "error":
     print(json.dumps({{"result": "Not logged in", "is_error": True}}))
     sys.exit(1)
+if mode == "error_no_result":
+    print(json.dumps({{"result": None, "is_error": True, "subtype": "error_during_execution"}}))
+    sys.exit(0)
 if mode == "crash":
     sys.stderr.write("segfault-ish")
     sys.exit(2)
@@ -203,6 +208,36 @@ async def test_run_claude_error_result_raises_with_message(fake_claude, tmp_path
     monkeypatch.setenv("FAKE_MODE", "error")
     with pytest.raises(ClaudeCLIError, match="Not logged in"):
         await run_claude("x", model="haiku", tools=[], cwd=tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_run_claude_error_without_result_names_subtype(fake_claude, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "error_no_result")
+    with pytest.raises(ClaudeCLIError, match="error_during_execution"):
+        await run_claude("x", model="haiku", tools=[], cwd=tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_run_claude_child_has_its_own_process_group(fake_claude, tmp_path):
+    """A terminal's Ctrl-C signals the foreground group; the claude run must not be in it."""
+    await run_claude("x", model="haiku", tools=[], cwd=tmp_path)
+    assert json.loads(fake_claude.read_text())["pgrp"] != os.getpgrp()
+
+
+@pytest.mark.asyncio
+async def test_run_claude_cancel_kills_child(fake_claude, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "sleep")
+    task = asyncio.create_task(run_claude("x", model="haiku", tools=[], cwd=tmp_path))
+    for _ in range(200):
+        if fake_claude.exists():
+            break
+        await asyncio.sleep(0.05)
+    pid = json.loads(fake_claude.read_text())["pid"]
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
 
 
 @pytest.mark.asyncio

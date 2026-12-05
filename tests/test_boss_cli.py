@@ -198,3 +198,67 @@ def test_approve_wrong_state_fails(tmp_path):
     # Error message should mention the invalid transition or task state
     combined = (result.output or "") + str(result.exception or "")
     assert any(word in combined.lower() for word in ["cannot", "error", "invalid", "review"])
+
+
+def _status(mgr: DatabaseManager, task_id: str) -> str:
+    async def _get():
+        db = await mgr.open_read()
+        try:
+            async with db.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)) as cur:
+                return (await cur.fetchone())["status"]
+        finally:
+            await db.close()
+    return asyncio.run(_get())
+
+
+def test_approve_accepts_the_short_id_tasks_list_shows(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    mgr = asyncio.run(_init_db(tmp_path / "test.db"))
+    goal_id = _uuid()
+    asyncio.run(_seed_goal(mgr, goal_id))
+    task_id = asyncio.run(_seed_task(mgr, goal_id, "Ready task", "review"))
+
+    listed = json.loads(CliRunner().invoke(
+        cluster_cli, ["tasks", "list", "--json", "--db-path", db_path]).output)
+    short_id = listed[0]["id"]
+    assert len(short_id) < len(task_id)
+
+    result = CliRunner().invoke(cluster_cli, ["approve", short_id, "--db-path", db_path])
+    assert result.exit_code == 0, result.output
+    assert _status(mgr, task_id) == "approved"
+
+
+def test_approve_rejects_an_ambiguous_prefix(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    mgr = asyncio.run(_init_db(tmp_path / "test.db"))
+    goal_id = _uuid()
+    asyncio.run(_seed_goal(mgr, goal_id))
+
+    async def _insert(task_id: str) -> None:
+        db = await mgr.open_write()
+        try:
+            await db.execute(
+                "INSERT INTO tasks (id, goal_id, title, description, status) "
+                "VALUES (?, ?, 't', 'd', 'review')", (task_id, goal_id))
+            await db.commit()
+        finally:
+            await db.close()
+
+    for task_id in ("abc-1", "abc-2"):
+        asyncio.run(_insert(task_id))
+    result = CliRunner().invoke(cluster_cli, ["approve", "abc", "--db-path", db_path])
+    assert result.exit_code != 0
+    assert "matches 2 tasks" in result.output
+    assert _status(mgr, "abc-1") == _status(mgr, "abc-2") == "review"
+
+
+def test_approve_does_not_treat_like_wildcards_as_a_prefix(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    mgr = asyncio.run(_init_db(tmp_path / "test.db"))
+    goal_id = _uuid()
+    asyncio.run(_seed_goal(mgr, goal_id))
+    task_id = asyncio.run(_seed_task(mgr, goal_id, "Ready task", "review"))
+    result = CliRunner().invoke(cluster_cli, ["approve", "%", "--db-path", db_path])
+    assert result.exit_code != 0
+    assert "not found" in result.output
+    assert _status(mgr, task_id) == "review"

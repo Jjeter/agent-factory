@@ -145,7 +145,8 @@ def parse_result(stdout: bytes) -> ClaudeResult:
     if not isinstance(data, dict):
         raise ClaudeCLIError(f"claude printed unexpected JSON: {str(data)[:300]}")
     if data.get("is_error"):
-        raise ClaudeCLIError(f"claude returned an error: {str(data.get('result'))[:300]}")
+        detail = data.get("result") or data.get("errors") or data.get("subtype") or "no details"
+        raise ClaudeCLIError(f"claude returned an error: {str(detail)[:300]}")
     text = data.get("result")
     if not isinstance(text, str):
         raise ClaudeCLIError("claude result has no text")
@@ -228,6 +229,9 @@ async def _run_claude_unlimited(
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                # Its own session, so a terminal's Ctrl-C (SIGINT to the whole foreground
+                # group) doesn't kill the run that `run-agent`'s graceful stop waits for.
+                start_new_session=True,
             )
         except FileNotFoundError as exc:
             raise ClaudeCLIError(f"claude binary not found: {claude_bin}") from exc
@@ -240,6 +244,12 @@ async def _run_claude_unlimited(
             proc.kill()
             await proc.wait()
             raise ClaudeCLIError(f"claude timed out after {timeout:.0f}s") from exc
+        except BaseException:
+            # Cancelled (an aborted agent). In its own session the child would outlive us.
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            raise
 
     if proc.returncode != 0:
         # An error result still prints JSON on stdout; prefer its message.
